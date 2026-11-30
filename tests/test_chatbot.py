@@ -451,3 +451,15 @@ def test_pipeline_tool_answers_state_the_computed_numbers():
     assert '2 bước' in path and '**A** → **B** → **C**' in path
     assert '42-core' in _tool_answer('network_core', {}, [{'name': 'A', 'count': 42}])
     assert 'Không tìm thấy' in _tool_answer('path_between', {}, [])
+
+
+def test_global_questions_route_to_community_summaries():
+    from player_graph.chatbot import communities
+    from player_graph.chatbot.pipeline import route
+    assert route('Mạng đồng đội chia thành những cộng đồng nào?', {}) == 'global'
+    assert route('Mạng đồng đội chia thành những nhóm nào?', {'club': 'Arsenal'}) == 'global'
+    assert route('Harry Kane thuộc nhóm nào?', {'person': 'Harry Kane'}) == 'analytics'
+    sheets = [{'id': 'C1', 'main_clubs': [['Arsenal', 9]], 'central_people': ['Aaron Ramsey'], 'nucleus': {'members': []}},
+              {'id': 'C2', 'main_clubs': [['Chelsea', 9]], 'central_people': ['Ben Chilwell'], 'nucleus': {'members': []}}]
+    assert [s['id'] for s in communities.relevant('Cộng đồng nào xoay quanh Chelsea?', sheets)] == ['C2']
+    assert [s['id'] for s in communities.relevant('Mạng chia thành những cụm nào?', sheets)] == ['C1', 'C2']

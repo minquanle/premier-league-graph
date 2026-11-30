@@ -6,7 +6,7 @@ the graded quality samples (without quoted sentences) and the 14B comparison gra
 Not published: article text and evidence sentences (copyright of the news outlets); they can be
 re-fetched from the listed URLs.
 
-    python scripts/export_dataset.py [--run student_4b_v1] [--compare student_v4]
+    python scripts/export_dataset.py [--run student_4b_v2] [--compare student_v4]
 """
 import argparse
 import csv
@@ -78,7 +78,7 @@ def strip_quotes(src, dst):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('--run', default='student_4b_v1')
+    p.add_argument('--run', default='student_4b_v2')
     p.add_argument('--compare', default='student_v4')
     p.add_argument('--out', default='dataset')
     args = p.parse_args()
@@ -99,10 +99,11 @@ def main():
             shutil.copy(reports / name, out / 'analysis' / name)
     summary['graded_samples'] = {
         name: strip_quotes(reports / src, out / 'evaluation' / name)
-        for src, name in [('sample_student_v4.csv', 'graded_sample_14b_150.csv'),
-                          ('sample_student_4b_v1_only.csv', 'graded_sample_4b_only_60.csv')] if (reports / src).exists()}
-    # LLM-as-judge: 400 random edges of the main graph (seed 2026), graded against the source articles.
-    for name in ['cham_llm_judge_400.csv', 'cham_llm_judge_400_meta.json']:
+        for src, name in [('sample_student_v4.csv', 'graded_sample_14b_150.csv')] if (reports / src).exists()}
+    # LLM-as-judge: 400 random edges of student_4b_v1 (seed 2026), and 150 of the edges student_4b_v2 adds (seed 2027),
+    # graded against the source articles.
+    for name in ['cham_llm_judge_400.csv', 'cham_llm_judge_400_meta.json',
+                 'cham_llm_judge_v2_added_150.csv', 'cham_llm_judge_v2_added_150_meta.json']:
         if (reports / name).exists():
             shutil.copy(reports / name, out / 'evaluation' / name.replace('cham_', ''))
     (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding='utf-8')

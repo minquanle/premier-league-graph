@@ -45,7 +45,18 @@ Benchmark cấp sẵn tham số tên chuẩn để cô lập Text2Cypher. Không
 
 Các câu trả lời chỉ được thử trên một số câu đại diện mỗi cấu hình. Độ đúng của cấu trúc chọn dòng/nguồn được ghi trước khi fallback, không gộp fallback thành năng lực trả lời của model. Chất lượng nguồn và sự thật ngoài đời chưa được chấm độc lập.
 
-## Kết quả vòng thử ngày 20/11/2026
+## Kết quả hiện tại (bộ lập kế hoạch v3, graph `student_4b_v2`, 30/11/2026)
+
+Pipeline v3: lập kế hoạch nhanh theo danh mục 29 bước nhảy (JSON schema, 8 ví dụ chọn động), sáu phép kiểm tra V0–V5 bằng code, chỉ lập lại kế hoạch ở chế độ suy nghĩ khi kiểm tra báo lỗi. Câu hỏi toàn mạng đi qua tóm tắt cộng đồng (`scripts/community_summaries.py`, `reports/community_summaries_student_4b_v2.json`).
+
+| Bộ câu hỏi | Đúng | Thời gian TB (trung vị) | Lập lại kế hoạch / sửa được / làm hỏng |
+|---|---|---|---|
+| v2 (100 câu, phát triển) | 96/100 | 13,0 s (1,8 s) | 29 / 16 / 0 |
+| v2b (100 câu, giữ riêng) | 97/100 | 7,8 s (1,8 s) | 23 / 12 / 0 |
+
+Hai trong bốn câu sai của v2 hỏi về thực thể không có trong graph 4B (Grimsby Town, Kolo Touré). Ba câu sai của v2b: hai câu hỏi tồn tại trả lời bằng số đếm 0, một câu "ai chỉ trích X" đọc ngược chiều. Bảng so sánh các biến thể nằm trong bài báo `reports/arxiv/`.
+
+## Kết quả vòng thử ngày 20/11/2026 (Text2Cypher, đã thay bằng bộ lập kế hoạch)
 
 Trên 24 câu test (được cung cấp tên chuẩn), số câu khớp truy vấn chuẩn sau tối đa hai lượt sửa là: chỉ schema 6/24; few-shot 12/24; few-shot kèm thinking chọn lọc 14/24; chọn mẫu có sẵn 10/24. Thời gian trung bình phần sinh/kiểm tra/chạy truy vấn tương ứng là 6,56; 3,69; 25,39; 0,64 giây. Đây không phải tổng thời gian hỏi đáp, chưa gồm sinh câu trả lời hay khởi động Kaggle. Các khoảng tin cậy rộng và chồng lấn; chưa đủ kết luận một cách vượt trội cho mọi câu hỏi.
 

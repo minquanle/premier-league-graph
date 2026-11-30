@@ -1,0 +1,524 @@
+{
+  "created_at": "2026-11-30T11:30:13.813990+07:00",
+  "run_name": "student_4b_v2",
+  "teammate": {
+    "nodes": 1799,
+    "k_max": 43,
+    "main_core": {
+      "size": 665,
+      "density": 0.104,
+      "members_by_degree": [
+        "Romelu Lukaku",
+        "Danny Welbeck",
+        "Alexis Sánchez",
+        "Victor Moses",
+        "Álvaro Morata",
+        "Ashley Young",
+        "Raheem Sterling",
+        "Cristiano Ronaldo",
+        "James Milner",
+        "Danny Drinkwater",
+        "Tom Heaton",
+        "Wojciech Szczęsny",
+        "Jonny Evans",
+        "Pierre-Emerick Aubameyang",
+        "Philippe Coutinho"
+      ],
+      "main_clubs": [
+        [
+          "Manchester United",
+          110
+        ],
+        [
+          "Chelsea",
+          103
+        ],
+        [
+          "Arsenal",
+          73
+        ],
+        [
+          "Manchester City",
+          64
+        ],
+        [
+          "Tottenham Hotspur",
+          59
+        ]
+      ]
+    },
+    "nodes_with_core_at_least": {
+      "1": 1799,
+      "5": 1702,
+      "10": 1655,
+      "20": 1524,
+      "21": 1503,
+      "30": 1334,
+      "40": 959,
+      "43": 665,
+      "50": 0
+    },
+    "shell_sizes_largest": [
+      [
+        43,
+        665
+      ],
+      [
+        42,
+        57
+      ],
+      [
+        41,
+        149
+      ],
+      [
+        40,
+        88
+      ],
+      [
+        39,
+        26
+      ],
+      [
+        38,
+        49
+      ],
+      [
+        37,
+        39
+      ],
+      [
+        36,
+        57
+      ],
+      [
+        35,
+        39
+      ],
+      [
+        34,
+        33
+      ]
+    ],
+    "top20_pagerank_in_main_core": 20,
+    "core_degree_spearman": 0.943,
+    "leiden_community_nuclei": [
+      {
+        "community_size": 307,
+        "nucleus_k": 30,
+        "nucleus_size": 36,
+        "nucleus_share": 0.117,
+        "nucleus_members": [
+          "Andros Townsend",
+          "Dan Burn",
+          "Isaac Hayden",
+          "Ciaran Clark",
+          "Jacob Murphy",
+          "Jamaal Lascelles",
+          "Javier Manquillo",
+          "Papiss Cissé"
+        ],
+        "main_clubs": [
+          [
+            "Newcastle United",
+            61
+          ],
+          [
+            "Everton",
+            30
+          ]
+        ]
+      },
+      {
+        "community_size": 292,
+        "nucleus_k": 23,
+        "nucleus_size": 27,
+        "nucleus_share": 0.092,
+        "nucleus_members": [
+          "Juan Cuadrado",
+          "Leonardo Spinazzola",
+          "Gonzalo Higuaín",
+          "Leonardo Bonucci",
+          "Medhi Benatia",
+          "Giorgio Chiellini",
+          "Kingsley Coman",
+          "Miralem Pjanić"
+        ],
+        "main_clubs": [
+          [
+            "Juventus",
+            49
+          ],
+          [
+            "AS Roma",
+            34
+          ]
+        ]
+      },
+      {
+        "community_size": 247,
+        "nucleus_k": 24,
+        "nucleus_size": 25,
+        "nucleus_share": 0.101,
+        "nucleus_members": [
+          "Sergio Ramos",
+          "Lionel Messi",
+          "Achraf Hakimi",
+          "Keylor Navas",
+          "Marco Asensio",
+          "Neymar",
+          "Kylian Mbappé",
+          "Lucas Hernandez"
+        ],
+        "main_clubs": [
+          [
+            "FC Barcelona",
+            64
+          ],
+          [
+            "Real Madrid",
+            47
+          ]
+        ]
+      },
+      {
+        "community_size": 190,
+        "nucleus_k": 38,
+        "nucleus_size": 39,
+        "nucleus_share": 0.205,
+        "nucleus_members": [
+          "Carl Jenkinson",
+          "Reiss Nelson",
+          "Héctor Bellerín",
+          "Aaron Ramsey",
+          "Charlie Patino",
+          "Ainsley Maitland-Niles",
+          "Emiliano Martínez",
+          "Laurent Koscielny"
+        ],
+        "main_clubs": [
+          [
+            "Arsenal",
+            102
+          ],
+          [
+            "West Ham United",
+            31
+          ]
+        ]
+      },
+      {
+        "community_size": 180,
+        "nucleus_k": 35,
+        "nucleus_size": 37,
+        "nucleus_share": 0.206,
+        "nucleus_members": [
+          "Ben Chilwell",
+          "Ruben Loftus-Cheek",
+          "Conor Gallagher",
+          "César Azpilicueta",
+          "Michy Batshuayi",
+          "Kepa Arrizabalaga",
+          "Victor Moses",
+          "Armando Broja"
+        ],
+        "main_clubs": [
+          [
+            "Chelsea",
+            106
+          ],
+          [
+            "Leicester City",
+            28
+          ]
+        ]
+      },
+      {
+        "community_size": 178,
+        "nucleus_k": 31,
+        "nucleus_size": 32,
+        "nucleus_share": 0.18,
+        "nucleus_members": [
+          "Jordan Henderson",
+          "Virgil van Dijk",
+          "Sadio Mané",
+          "Mohamed Salah",
+          "Andy Robertson",
+          "Adam Lallana",
+          "Divock Origi",
+          "Trent Alexander-Arnold"
+        ],
+        "main_clubs": [
+          [
+            "Liverpool",
+            86
+          ],
+          [
+            "Aston Villa",
+            26
+          ]
+        ]
+      }
+    ]
+  },
+  "teammate_and_played_under": {
+    "nodes": 1846,
+    "k_max": 45,
+    "main_core": {
+      "size": 760,
+      "density": 0.098,
+      "members_by_degree": [
+        "Romelu Lukaku",
+        "José Mourinho",
+        "Danny Welbeck",
+        "Alexis Sánchez",
+        "Victor Moses",
+        "Álvaro Morata",
+        "Carlo Ancelotti",
+        "Ashley Young",
+        "Cristiano Ronaldo",
+        "Raheem Sterling",
+        "James Milner",
+        "Danny Drinkwater",
+        "Tom Heaton",
+        "Wojciech Szczęsny",
+        "Philippe Coutinho"
+      ],
+      "main_clubs": [
+        [
+          "Manchester United",
+          116
+        ],
+        [
+          "Chelsea",
+          107
+        ],
+        [
+          "Arsenal",
+          77
+        ],
+        [
+          "Manchester City",
+          66
+        ],
+        [
+          "Tottenham Hotspur",
+          60
+        ]
+      ]
+    },
+    "nodes_with_core_at_least": {
+      "1": 1846,
+      "5": 1797,
+      "10": 1757,
+      "20": 1639,
+      "22": 1612,
+      "30": 1470,
+      "40": 1142,
+      "45": 760,
+      "50": 0
+    },
+    "shell_sizes_largest": [
+      [
+        45,
+        760
+      ],
+      [
+        44,
+        170
+      ],
+      [
+        43,
+        100
+      ],
+      [
+        42,
+        21
+      ],
+      [
+        41,
+        49
+      ],
+      [
+        40,
+        42
+      ],
+      [
+        39,
+        60
+      ],
+      [
+        38,
+        37
+      ],
+      [
+        37,
+        41
+      ],
+      [
+        36,
+        32
+      ]
+    ],
+    "top20_pagerank_in_main_core": 20,
+    "core_degree_spearman": 0.932,
+    "leiden_community_nuclei": [
+      {
+        "community_size": 405,
+        "nucleus_k": 38,
+        "nucleus_size": 39,
+        "nucleus_share": 0.096,
+        "nucleus_members": [
+          "Tom Cleverley",
+          "Jonny Evans",
+          "Danny Welbeck",
+          "Wayne Rooney",
+          "Darren Fletcher",
+          "Darron Gibson",
+          "Ben Foster",
+          "Danny Drinkwater"
+        ],
+        "main_clubs": [
+          [
+            "Manchester United",
+            74
+          ],
+          [
+            "Everton",
+            33
+          ]
+        ]
+      },
+      {
+        "community_size": 301,
+        "nucleus_k": 27,
+        "nucleus_size": 34,
+        "nucleus_share": 0.113,
+        "nucleus_members": [
+          "Cristian Romero",
+          "Dejan Kulusevski",
+          "Rodrigo Bentancur",
+          "Antonio Conte",
+          "Ivan Perišić",
+          "Ben Davies",
+          "Djed Spence",
+          "Giovani Lo Celso"
+        ],
+        "main_clubs": [
+          [
+            "Tottenham Hotspur",
+            51
+          ],
+          [
+            "Juventus",
+            50
+          ]
+        ]
+      },
+      {
+        "community_size": 172,
+        "nucleus_k": 39,
+        "nucleus_size": 40,
+        "nucleus_share": 0.233,
+        "nucleus_members": [
+          "Carl Jenkinson",
+          "Reiss Nelson",
+          "Héctor Bellerín",
+          "Charlie Patino",
+          "Aaron Ramsey",
+          "Ainsley Maitland-Niles",
+          "Arsène Wenger",
+          "Emiliano Martínez"
+        ],
+        "main_clubs": [
+          [
+            "Arsenal",
+            102
+          ],
+          [
+            "West Ham United",
+            32
+          ]
+        ]
+      },
+      {
+        "community_size": 163,
+        "nucleus_k": 24,
+        "nucleus_size": 36,
+        "nucleus_share": 0.221,
+        "nucleus_members": [
+          "Sergio Ramos",
+          "Achraf Hakimi",
+          "Keylor Navas",
+          "Marco Asensio",
+          "Luka Modrić",
+          "Jesús Vallejo",
+          "Marcos Llorente",
+          "Carlo Ancelotti"
+        ],
+        "main_clubs": [
+          [
+            "Real Madrid",
+            53
+          ],
+          [
+            "Paris Saint-Germain",
+            36
+          ]
+        ]
+      },
+      {
+        "community_size": 157,
+        "nucleus_k": 31,
+        "nucleus_size": 32,
+        "nucleus_share": 0.204,
+        "nucleus_members": [
+          "Jamaal Lascelles",
+          "Papiss Cissé",
+          "Andros Townsend",
+          "Henri Saivet",
+          "Matt Targett",
+          "Paul Dummett",
+          "Javier Manquillo",
+          "Matt Ritchie"
+        ],
+        "main_clubs": [
+          [
+            "Newcastle United",
+            60
+          ],
+          [
+            "Aston Villa",
+            25
+          ]
+        ]
+      },
+      {
+        "community_size": 157,
+        "nucleus_k": 33,
+        "nucleus_size": 34,
+        "nucleus_share": 0.217,
+        "nucleus_members": [
+          "Pep Guardiola",
+          "Vincent Kompany",
+          "Kelechi Iheanacho",
+          "Angeliño",
+          "İlkay Gündoğan",
+          "Fernandinho",
+          "Sergio Agüero",
+          "David Silva"
+        ],
+        "main_clubs": [
+          [
+            "Manchester City",
+            89
+          ],
+          [
+            "Bayern Munich",
+            29
+          ]
+        ]
+      }
+    ]
+  }
+}

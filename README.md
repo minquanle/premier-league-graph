@@ -2,21 +2,21 @@
 
 Mạng xã hội cầu thủ, huấn luyện viên, người đại diện và câu lạc bộ xoay quanh Ngoại hạng Anh, xây dựng bằng xử lý ngôn ngữ tự nhiên trên báo chí tiếng Việt và tiếng Anh, lưu trong Neo4j.
 
-## Kết quả (bản `student_4b_v1`, graph chính)
+## Kết quả (bản `student_4b_v2`, graph chính)
 
-Graph chính do Qwen3-4B đã fine-tune trích xuất, rồi lọc bằng Wikidata. Toàn bộ hệ thống, từ trích xuất đến chatbot, chỉ dùng mô hình ≤ 9B.
+Graph chính do Qwen3-4B đã fine-tune trích xuất, rồi lọc bằng Wikidata. Mô hình lớn (Gemini 3 Flash) chỉ dùng để tạo nhãn huấn luyện; toàn bộ trích xuất và hỏi đáp chạy bằng Qwen3-4B (≤ 9B).
 
 | Chỉ tiêu | Giá trị |
 |---|---|
 | Bài báo đóng góp | 6.219 (5.331 tiếng Việt, 888 tiếng Anh) |
-| Nút | 2.046: 1.828 người và 218 Club; nhãn gồm 1.616 Player, 220 Coach, 32 Agent (55 người vừa là Player vừa là Coach) |
-| Cạnh trích từ báo | 4.924, thuộc 12 loại quan hệ; 57,0% có từ 2 bằng chứng trở lên |
-| Nút có mã Wikidata | 2.001/2.046 |
-| Cạnh suy diễn, đếm riêng | 41.262 `TEAMMATE_OF`, 5.427 `PLAYED_UNDER`, 2.674 `TRANSFER_FLOW` |
-| Mạng đồng đội | 1.433 người; thế giới nhỏ σ = 9,23 (L = 2,44 so với 2,05 ngẫu nhiên; C = 0,44 so với 0,04); lõi chính 41-core gồm 563 người |
-| Độ chính xác | 86,2% (KTC 95%: 82,5–89,3%) trên 400 cạnh ngẫu nhiên, chấm bằng LLM-as-judge (Claude Opus 5.5) đối chiếu bài báo gốc (`dataset/evaluation/llm_judge_400.csv`). Cạnh có ≥2 bằng chứng: 92,6%; cạnh trùng với graph 14B: 94,6%; cạnh chỉ graph 4B tìm ra: 56,8% |
+| Nút | 2.506: 2.260 người và 246 Club; nhãn gồm 2.017 Player, 271 Coach, 32 Agent (61 người vừa là Player vừa là Coach) |
+| Cạnh trích từ báo | 5.074, thuộc 12 loại quan hệ; 52,8% có từ 2 bằng chứng trở lên |
+| Nút có mã Wikidata | 2.461/2.506 |
+| Cạnh suy diễn, đếm riêng | 54.886 `TEAMMATE_OF`, 7.570 `PLAYED_UNDER`, 3.350 `TRANSFER_FLOW` |
+| Mạng đồng đội | 1.783 người; thế giới nhỏ σ = 10,49 (L = 2,43 so với 2,08 ngẫu nhiên; C = 0,42 so với 0,03); lõi chính 43-core gồm 665 người |
+| Độ chính xác | **93,1%** (KTC 95%: 90,8–95,5%), chấm bằng LLM-as-judge (Claude Opus 5.5) đối chiếu bài báo gốc, ước lượng phân tầng: 4.300 cạnh giữ lại từ bản trước lọc đúng 92,5% (347 cạnh mẫu), 774 cạnh thêm mới đúng 96,7% (150 cạnh mẫu). Bản trước lọc `student_4b_v1` (4.924 cạnh) đúng 86,2%. Dữ liệu chấm trong `dataset/evaluation/` |
 
-**So sánh với graph do Qwen3-14B trích xuất** (`student_v4`): 2.147 nút, 5.111 cạnh, độ chính xác 94,0% (KTC 95%: 89,0–96,8%) trên mẫu 150 cạnh chấm nội bộ. F1 trích xuất trên 200 câu test của 14B là 0,695/0,775 (strict/lenient), của 4B là 0,629/0,681. Hai con số độ chính xác được chấm theo hai cách khác nhau nên không so trực tiếp được; trên phần cạnh chung, hai cách cho kết quả gần nhau (97,1% và 94,6%), và phần thua kém của 4B nằm ở các cạnh chỉ 4B tìm ra. Bản `main_v7` (nhãn của mô hình thầy) chỉ dùng để so sánh: 2.225 nút, 5.199 cạnh.
+**So sánh với graph do Qwen3-14B trích xuất** (`student_v4`): 2.147 nút, 5.111 cạnh, độ chính xác 94,0% (KTC 95%: 89,0–96,8%) trên mẫu 150 cạnh chấm nội bộ. F1 trích xuất trên 200 câu test của 14B là 0,695/0,775 (strict/lenient), của 4B là 0,629/0,681. Hai graph được chấm theo hai cách khác nhau nên không so trực tiếp được; trên phần cạnh chung, hai cách cho kết quả gần nhau (97,1% và 94,6%). Bản `main_v7` (nhãn của mô hình thầy) chỉ dùng để so sánh: 2.225 nút, 5.199 cạnh.
 
 12 loại quan hệ: `PLAYS_FOR`, `MANAGES`, `TRANSFERRED_TO`, `LOANED_TO`, `EXTENDED_CONTRACT_WITH`, `NEGOTIATES_TO_SIGN`, `APPOINTED_MANAGER_OF`, `DISMISSED_MANAGER`, `RESIGNED_FROM`, `REPRESENTS`, `CRITICIZES`, `CONFLICTS_WITH`. Mỗi cạnh lưu câu bằng chứng nguyên văn, bài báo nguồn, ngôn ngữ và trạng thái (đã xảy ra, tin đồn, phủ định, giả định).
 
@@ -28,6 +28,7 @@ Graph chính do Qwen3-4B đã fine-tune trích xuất, rồi lọc bằng Wikida
 3a. **Nhận dạng tên và vai trò** (`ner_role.py`): không dùng LLM. `underthesea` (từ loại) và spaCy (NER) đề xuất tên, từ điển roster Wikidata và bí danh câu lạc bộ xác nhận, P106 của Wikidata cho biết cầu thủ hay huấn luyện viên. Kết quả dùng để đối chiếu tên do mô hình trả về.
 4. **Gom tên và liên kết thực thể** (`resolve.py`): chuẩn hóa bí danh câu lạc bộ; đối chiếu Wikidata (danh sách cầu thủ theo câu lạc bộ qua SPARQL, tìm kiếm theo tên, lịch sử câu lạc bộ, kiểm tra năm sinh hợp lý); mở rộng họ thành tên đầy đủ khi trong bài chỉ có một người mang họ đó. Tên trong bài phải tương thích với tên của người được chọn; một tên riêng phổ biến đứng một mình không đủ để xác định người.
 5. **Kiểm tra ngữ nghĩa và phạm vi**: loại câu lạc bộ bán bị ghi nhầm thành câu lạc bộ mua, "theo đuổi" bị ghi nhầm thành "đàm phán", "rời đi" bị ghi nhầm thành "từ chức", câu về bóng đá nữ; chỉ giữ cạnh nối với câu lạc bộ Ngoại hạng Anh hoặc với người có quan hệ với các câu lạc bộ đó.
+5a. **Lọc bằng Wikidata** (`--strict`): bỏ cạnh người–CLB mà lịch sử thi đấu trên Wikidata (P54/P6087) mâu thuẫn (CLB chưa có mã Wikidata thì chỉ bỏ khi có một bằng chứng, như bộ lọc cũ), bỏ cạnh `CRITICIZES`/`CONFLICTS_WITH` chỉ có một bằng chứng, giữ thêm cạnh người–CLB ngoài phạm vi khi Wikidata xác nhận. Các luật rút ra từ phân tích lỗi trên mẫu 400 cạnh chấm bằng LLM.
 6. **Neo4j** (`graph.py`): nạp nút `Person`/`Club` (thêm nhãn `Player`, `Coach`, `Agent` theo vai trò), cạnh theo loại, bài báo (`SourceArticle`) và phát biểu trích xuất (`ExtractionAssertion`) để truy ngược bằng chứng.
 7. **Thống kê** (`stats.py`): bậc nút, PageRank, thành phần liên thông, mẫu chấm độc lập.
 8. **Mạng chiếu** (`derived.py`): đồng đội và cầu thủ–huấn luyện viên chỉ được nối khi cùng câu lạc bộ trong cùng giai đoạn; luồng chuyển nhượng giữa các câu lạc bộ.
@@ -35,12 +36,14 @@ Graph chính do Qwen3-4B đã fine-tune trích xuất, rồi lọc bằng Wikida
 
 ### Mô hình student (tùy chọn)
 
-Kết quả của teacher sau khi lọc được dùng để fine-tune **Qwen3-14B** bằng LoRa. Dữ liệu được chia train/val/test theo cụm sự kiện. Đánh giá trên 200 mẫu test, đo mức khớp với teacher:
+Kết quả của teacher sau khi lọc được dùng để fine-tune **Qwen3-4B** (và Qwen3-14B để đối chứng) bằng LoRA. Dữ liệu được chia train/val/test theo cụm sự kiện. Đánh giá trên 200 mẫu test, đo mức khớp với teacher:
 
 | Mô hình | F1 khớp chặt | F1 khớp lỏng |
 |---|---|---|
+| Qwen3-4B gốc | 0,309 | 0,357 |
+| Qwen3-4B sau fine-tune (dùng cho graph chính) | 0,629 | 0,681 |
 | Qwen3-14B gốc | 0,456 | 0,545 |
-| Qwen3-14B sau fine-tune | 0,695 | 0,775 |
+| Qwen3-14B sau fine-tune (đối chứng) | 0,695 | 0,775 |
 
 Mô hình đã train có thể trích quan hệ không cần gọi API: `export-chunks` tạo đầu vào, `import-student` nhập kết quả, rồi dựng graph như bình thường.
 
@@ -48,7 +51,7 @@ Mô hình đã train có thể trích quan hệ không cần gọi API: `export-
 
 | L | L ngẫu nhiên | C | C ngẫu nhiên | σ | Cụm Leiden | Modularity |
 |---|---|---|---|---|---|---|
-| 2,462 | 2,058 | 0,447 | 0,039 | 9,54 | 13 | 0,434 |
+| 2,430 | 2,081 | 0,423 | 0,035 | 10,49 | 10 | 0,408 |
 
 
 ## Cài đặt và chạy

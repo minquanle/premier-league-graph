@@ -194,6 +194,14 @@ with tab_overview:
                                     'Tiêu biểu': ', '.join(n.get('nucleus_members', [])[:5])}
                                    for i, n in enumerate(t.get('leiden_community_nuclei', []))]),
                      hide_index=True, use_container_width=True)
+    summaries = report(f'community_summaries_{RUN}.json')
+    if summaries:
+        st.subheader('Tóm tắt các cộng đồng (Qwen3-4B, dùng cho câu hỏi toàn mạng)')
+        for c in summaries['communities']:
+            with st.expander(f'[{c["id"]}] {c["title"]} · {c["size"]} người · hạt nhân k = {c["nucleus"]["k"]}'):
+                st.write(c['summary'])
+                st.caption('CLB chính: ' + ', '.join(f'{n} ({k})' for n, k in c['main_clubs'][:3])
+                           + ' · Trung tâm: ' + ', '.join(c['central_people'][:4]))
     if sna:
         st.subheader('Nhân vật trung tâm của mạng đồng đội')
         central = sna['teammate']['central']
@@ -263,6 +271,7 @@ with tab_qa:
                 'Những ai từng lên tiếng chỉ trích Mikel Arteta?',
                 'Có bao nhiêu cầu thủ từng chơi cho cả Arsenal lẫn Chelsea?',
                 'Hạt nhân của mạng đồng đội gồm những ai?',
+                'Mạng đồng đội chia thành những cộng đồng nào?',
                 'Harry Kane và Mohamed Salah nối với nhau qua những ai?']
     pick = st.selectbox('Câu hỏi mẫu', ['— tự nhập —'] + examples)
     question = st.text_input('Câu hỏi', value='' if pick.startswith('—') else pick,
@@ -279,12 +288,18 @@ with tab_qa:
         params = result.get('params') or {}
         if result.get('stage') != 'linking':
             st.markdown('**① Thực thể nhận diện:** ' + (', '.join(f'`{v}`' for v in params.values()) or 'không có (câu hỏi toàn mạng)'))
-            st.markdown('**② Hướng xử lý:** ' + ('công cụ phân tích mạng' if result.get('route') == 'analytics'
-                                                 else 'lập kế hoạch truy vấn nhiều bước trên đồ thị'))
+            st.markdown('**② Hướng xử lý:** ' + {'analytics': 'công cụ phân tích mạng',
+                                                 'global': 'tóm tắt cộng đồng (GraphRAG, câu hỏi toàn mạng)'}.get(
+                result.get('route'), 'lập kế hoạch truy vấn nhiều bước trên đồ thị'))
         if not result['ok']:
             st.error(result['message'])
         elif result.get('tool'):
             st.markdown(f'**③ Công cụ:** `{result["tool"]}` {result["args"] or ""}')
+        elif result.get('communities'):
+            st.markdown('**③ Tóm tắt cộng đồng được dùng làm ngữ cảnh:**')
+            for c in result['communities']:
+                st.markdown(f'<div class="step"><b>[{c["id"]}] {c["title"]}</b> ({c["size"]} người, hạt nhân k = '
+                            f'{c["nucleus"]["k"]}): {c["summary"]}</div>', unsafe_allow_html=True)
         if result.get('plan'):
             st.markdown('**③ Kế hoạch và số thực thể sau mỗi bước:**')
             previous = None

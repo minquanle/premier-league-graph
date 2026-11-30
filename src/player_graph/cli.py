@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--llm-run", default=None, help="build-graph: read this extraction run instead of --run-name")
     parser.add_argument("--offline", action="store_true", help="build-graph: use cached Wikidata only; uncached names stay unresolved")
     parser.add_argument("--confirm-clubs", action="store_true", help="build-graph: drop person-club edges with one evidence that Wikidata does not confirm")
+    parser.add_argument("--strict", action="store_true", help="build-graph: drop person-club edges Wikidata contradicts and single-evidence CRITICIZES/CONFLICTS_WITH; add Wikidata-confirmed edges outside the scope")
     parser.add_argument("--chunks-name", default=None, help="export-chunks: dataset folder name")
     parser.add_argument("--only-new-since", default=None, help="export-chunks: skip chunks already in this dataset folder")
     parser.add_argument("--predictions", nargs="+", default=None, help="import-student: prediction JSONL files from Kaggle")
@@ -31,7 +32,7 @@ def main():
         output = screen(Path(args.articles) if args.articles else None, Path(args.snapshot) if args.snapshot else None)
     elif args.command == "build-graph":
         from .resolve import build
-        output = build(args.run_name, args.llm_run, args.offline, args.confirm_clubs)
+        output = build(args.run_name, args.llm_run, args.offline, args.confirm_clubs, args.strict)
     elif args.command == "import-derived":
         from .graph import import_derived
         output = import_derived(args.run_name)

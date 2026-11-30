@@ -37,7 +37,7 @@
 \thispagestyle{fancy}
 
 \begin{abstract}
-We build a knowledge graph of players, coaches, agents and clubs around the English Premier League from 6,158 Vietnamese and English news articles, and an application that answers multi-hop questions over it. Relations are extracted by Qwen3-4B, fine-tuned with LoRA on labels from a larger teacher model on two free T4 GPUs. Every person is linked to Wikidata, and an edge that has a single piece of evidence and is not confirmed by Wikidata is dropped. The resulting graph has 2,046 nodes and 4,924 evidence-backed edges of 12 relation types. An LLM judge that reads the source articles of 400 random edges finds 86.2\% of them correct (95\% interval 82.5--89.3\%), and 92.6\% of the edges with two or more pieces of evidence. The 4B model trails a 14B model by 7--9 F1 points at the extraction step, and the gap in the graph lies in edges that only the 4B model finds. The teammate network derived from career dates is a small world ($\sigma = 9.23$). Its Leiden communities follow clubs (NMI 0.62), and its 41-core contains all of the 20 highest-PageRank players. For question answering, the model plans a path over a typed catalogue of 29 hops instead of writing Cypher. Deterministic checks then inspect the plan, and the model re-plans with reasoning only when a check fires. On 100 held-out questions this answers 95\% correctly, against 89\% for three-vote self-consistency and 94\% for always-on reasoning, at a median of 1.8\,s per question. Self-consistency voting did not change a single answer, because the planner's mistakes are systematic. Data and code: \url{https://github.com/minquanle/premier-league-graph}.
+We build a knowledge graph of players, coaches, agents and clubs around the English Premier League from 6,169 Vietnamese and English news articles, and an application that answers multi-hop questions over it. Relations are extracted by Qwen3-4B, fine-tuned with LoRA on labels from a larger teacher model on two free T4 GPUs. Every person is linked to Wikidata. An LLM judge that reads the source articles of 400 random edges shows that a first build is 86.2\% correct and that most errors are person--club edges contradicted by a person's Wikidata career. Dropping such edges and keeping out-of-scope edges that Wikidata confirms gives a graph of 2,506 nodes and 5,074 evidence-backed edges of 12 relation types, which is 93.1\% correct (95\% interval 90.8--95.5\%). The teammate network derived from career dates is a small world ($\sigma = 10.49$). Its Leiden communities follow clubs (NMI 0.57), and its 43-core contains all of the 20 highest-PageRank players. For question answering, the model plans a path over a typed catalogue of 29 hops instead of writing Cypher. Deterministic checks then inspect the plan, and the model re-plans with reasoning only when a check fires. On 100 held-out questions this answers 95\% correctly, against 89\% for three-vote self-consistency and 94\% for always-on reasoning, at a median of 1.8\,s per question; on the final graph it answers 97\%. Self-consistency voting did not change a single answer, because the planner's mistakes are systematic. Data and code: \url{https://github.com/minquanle/premier-league-graph}.
 \end{abstract}
 \textbf{\textit{Keywords}}\enspace Knowledge graph $\cdot$ Relation extraction $\cdot$ Knowledge distillation $\cdot$ Social network analysis $\cdot$ GraphRAG $\cdot$ Small language models
 
@@ -47,10 +47,10 @@ Football news is a dense record of social relations: who plays for whom, which c
 
 This work asks how far a single 4-billion-parameter model can carry the whole system, from extraction to question answering, and where it needs help. Our contributions are:
 \begin{itemize}
-\item A bilingual Premier League social network built from news, in which every edge keeps its evidence sentences and source articles. Qwen3-4B, distilled from a teacher model, does the extraction. A Wikidata confirmation filter removes most unsupported single-evidence edges. Judged against the source articles, the graph is 86.2\% precise, and 92.6\% on edges with two or more pieces of evidence.
+\item A bilingual Premier League social network built from news, in which every edge keeps its evidence sentences and source articles. Qwen3-4B, distilled from a teacher model, does the extraction. An error analysis by an LLM judge guides a Wikidata filter that raises precision from 86.2\% to 93.1\%.
 \item A social network analysis of three derived networks: small-world tests, centrality, community detection and k-core nuclei. The conclusions hold across the 4B and 14B graphs.
 \item A question-answering method for small models. The model plans over typed hops, deterministic checks inspect the plan, and reasoning is used only when a check fires. An ablation shows why voting does not help.
-\item An interface that combines a whole-picture portrait of each node with multi-hop question answering. It shows each step of the reasoning and the subgraph that supports the answer.
+\item An interface that combines a whole-picture portrait of each node with multi-hop question answering and community summaries for global questions. It shows each step of the reasoning and the subgraph that supports the answer.
 \end{itemize}
 
 % =====================================================================
@@ -71,7 +71,7 @@ This work asks how far a single 4-billion-parameter model can carry the whole sy
 \node[box=blue,right=of a](b){Teacher labels\\ \scriptsize Gemini 3 Flash\\ 5,045 chunks};
 \node[box=orange,right=of b](c){Student extraction\\ \scriptsize Qwen3-4B + LoRA\\ 6,843 chunks};
 \node[box=green,right=of c](d){Validation \&\\ entity linking\\ \scriptsize evidence, rules, Wikidata};
-\node[box=green,right=of d](e){Neo4j graph\\ \scriptsize 2,046 nodes\\ 4,924 edges};
+\node[box=green,right=of d](e){Neo4j graph\\ \scriptsize 2,506 nodes\\ 5,074 edges};
 \draw[arr](a)--(b);\draw[arr](b)--(c);\draw[arr](c)--(d);\draw[arr](d)--(e);
 \node[box=gray,below=0.5cm of d](f){Derived networks\\ \scriptsize career dates (P54)};
 \draw[arr](d)--(f); \draw[arr](f)-|(e);
@@ -88,13 +88,12 @@ The graph has two node types, \rel{Person} and \rel{Club}. A person carries one 
 \label{tab:relations}
 \setlength{\tabcolsep}{4pt}\begin{tabular}{@{}llr|llr@{}}\toprule
 Relation & Direction & Edges & Relation & Direction & Edges\\\midrule
-\rel{PLAYS_FOR} & person $\to$ club & 2,728 & \rel{APPOINTED_MANAGER_OF} & coach $\to$ club & 121\\
-\rel{TRANSFERRED_TO} & person $\to$ club & 752 & \rel{DISMISSED_MANAGER} & club $\to$ coach & 121\\
-\rel{MANAGES} & coach $\to$ club & 497 & \rel{EXTENDED_CONTRACT_WITH} & person $\to$ club & 106\\
-\rel{CRITICIZES} & person $\to$ person/club & 255 & \rel{REPRESENTS} & agent $\to$ person & 53\\
-\rel{LOANED_TO} & person $\to$ club & 222 & \rel{CONFLICTS_WITH} & person $\to$ person/club & 30\\
-& & & \rel{NEGOTIATES_TO_SIGN} & club $\to$ person & 29\\
-& & & \rel{RESIGNED_FROM} & coach $\to$ club & 10\\\bottomrule
+\rel{PLAYS_FOR} & person $\to$ club & 2,989 & \rel{EXTENDED_CONTRACT_WITH} & person $\to$ club & 113\\
+\rel{TRANSFERRED_TO} & person $\to$ club & 817 & \rel{REPRESENTS} & agent $\to$ person & 53\\
+\rel{MANAGES} & coach $\to$ club & 515 & \rel{CRITICIZES} & person $\to$ person/club & 50\\
+\rel{LOANED_TO} & person $\to$ club & 240 & \rel{NEGOTIATES_TO_SIGN} & club $\to$ person & 29\\
+\rel{APPOINTED_MANAGER_OF} & coach $\to$ club & 126 & \rel{RESIGNED_FROM} & coach $\to$ club & 11\\
+\rel{DISMISSED_MANAGER} & club $\to$ coach & 126 & \rel{CONFLICTS_WITH} & person $\to$ person/club & 5\\\bottomrule
 \end{tabular}
 \end{table}
 
@@ -138,19 +137,19 @@ The same person appears under many surface forms (``Maguire'', ``Harry Maguire''
 \item the birth year must fit the publication date;
 \item a common single-word name is never linked on its own.
 \end{itemize}
-In the final graph, 2,001 of the 2,046 nodes have a Wikidata identifier. Repeated Wikidata lookups were rate-limited during the build. We therefore cache roster queries, stop calling after five consecutive failures, and rebuild until no lookup fails.
+In the final graph, 2,461 of the 2,506 nodes have a Wikidata identifier. Repeated Wikidata lookups were rate-limited during the build. We therefore cache roster queries, stop calling after five consecutive failures, and rebuild until no lookup fails.
 
-\subsection{Wikidata confirmation filter}
-Grading an unfiltered build showed that the dominant error is attaching a person to whichever club happens to appear in the sentence. Its precision was only about 88.6\%. We therefore drop a person--club edge when it has exactly one piece of evidence and the person's Wikidata career does not list that club. The filter removes 1,795 edges from the 4B build and 980 from the 14B build. The 4B model therefore produces almost twice as many unsupported single-evidence edges, but the filter catches them before they reach the graph.
+\subsection{Wikidata filter}\label{sec:filter}
+The dominant extraction error is attaching a person to whichever club happens to appear in the sentence. A first filter drops a person--club edge when it has exactly one piece of evidence and the person's Wikidata career (P54, P6087) does not list that club. It removes 1,795 edges from the 4B build, leaving 2,046 nodes and 4,924 edges, and 980 edges from the 14B build. The error analysis of this first build (Section~\ref{sec:quality}) shows that two groups of edges remain unreliable: person--club edges that Wikidata contradicts even though several articles support them (the opponent's club repeated across match reports), and \rel{CRITICIZES} or \rel{CONFLICTS_WITH} edges with a single piece of evidence. The final filter therefore drops every person--club edge that Wikidata contradicts (2,042 edges), single-evidence edges to clubs without a Wikidata identifier (147; together with the former, these include the 1,795 above), and single-evidence criticism and conflict edges (230). The scope rule had removed edges between people and clubs outside the Premier League; we keep 774 of them when Wikidata confirms the club in the person's career. The final graph has 2,506 nodes and 5,074 edges.
 
 \subsection{Derived networks and storage}
 Club relations alone yield an almost bipartite graph (average clustering 0.013), which is not suited to small-world analysis. We therefore derive three networks from the dated career spells on Wikidata:
 \begin{itemize}
-\item \rel{TEAMMATE_OF}: 41,262 edges between two players at the same club whose spells overlap by at least three months;
-\item \rel{PLAYED_UNDER}: 5,427 edges from a player to a coach whose spells overlap at the same club;
-\item \rel{TRANSFER_FLOW}: 2,674 weighted edges between consecutive clubs in a career.
+\item \rel{TEAMMATE_OF}: 54,886 edges between two players at the same club whose spells overlap by at least three months;
+\item \rel{PLAYED_UNDER}: 7,570 edges from a player to a coach whose spells overlap at the same club;
+\item \rel{TRANSFER_FLOW}: 3,350 weighted edges between consecutive clubs in a career.
 \end{itemize}
-They are counted separately from the 4,924 extracted edges. The graph is stored in Neo4j 5.26, with \rel{SourceArticle} and \rel{ExtractionAssertion} nodes, so that every edge can be traced back to its sentence and article (Figure~\ref{fig:neo4j}). After loading, node and edge counts are checked against the source files.
+They are counted separately from the 5,074 extracted edges. The graph is stored in Neo4j 5.26, with \rel{SourceArticle} and \rel{ExtractionAssertion} nodes, so that every edge can be traced back to its sentence and article (Figure~\ref{fig:neo4j}). After loading, node and edge counts are checked against the source files.
 
 \begin{figure}[t]\centering
 \IfFileExists{figures/neo4j_evidence.png}{\includegraphics[width=0.49\linewidth,height=5.2cm,keepaspectratio]{figures/neo4j_evidence.png}}{\fbox{\parbox[c][4.5cm]{0.46\linewidth}{\centering evidence trace (Neo4j)}}}\hfill
@@ -160,31 +159,33 @@ They are counted separately from the 4,924 extracted edges. The graph is stored 
 \end{figure}
 
 % =====================================================================
-\section{Graph Quality}
+\section{Graph Quality}\label{sec:quality}
 \subsection{Precision}
-\paragraph{LLM judge.} We drew 400 edges of the 4B graph uniformly at random (seed 2026) and had an LLM judge, Claude Opus 5.5, grade each edge against its source articles. For every edge, the judge opened up to three of the linked articles (637 articles in total, all reachable) and labelled the edge correct when the article states or clearly implies the relation, with the right people, clubs, relation type and direction. The judge belongs to neither model family used in the pipeline (Gemini as teacher, Qwen3 as student), which avoids grading a model with itself. Labels, short justifications and the grading rules are released with the dataset.
+\paragraph{LLM judge.} We drew 400 edges of the first 4B build (4,924 edges) uniformly at random (seed 2026) and had an LLM judge, Claude Opus 5.5, grade each edge against its source articles. For every edge, the judge opened up to three of the linked articles (637 articles in total, all reachable) and labelled the edge correct when the article states or clearly implies the relation, with the right people, clubs, relation type and direction. The judge belongs to neither model family used in the pipeline (Gemini as teacher, Qwen3 as student), which avoids grading a model with itself. Labels, short justifications and the grading rules are released with the dataset.
 
-The 4B graph is 86.2\% correct (345 of 400, Wilson 95\% interval 82.5--89.3\%). Precision rises with evidence: 92.6\% for edges with two or more pieces of evidence (200 of 216) against 78.8\% for edges with a single one (145 of 184). The 312 sampled edges that the 14B graph also contains are 94.6\% correct, whereas the 88 edges found only by the 4B model are 56.8\% correct. The two most frequent relations are reliable (\texttt{PLAYS\_FOR} 91.2\%, \texttt{TRANSFERRED\_TO} 93.4\%), while \texttt{CRITICIZES} is the weakest (9 of 23).
+The first build is 86.2\% correct (345 of 400, Wilson 95\% interval 82.5--89.3\%). Precision rises with evidence: 92.6\% for edges with two or more pieces of evidence (200 of 216) against 78.8\% for edges with a single one (145 of 184). The 312 sampled edges that the 14B graph also contains are 94.6\% correct, whereas the 88 edges found only by the 4B model are 56.8\% correct. The two most frequent relations are reliable (\texttt{PLAYS\_FOR} 91.2\%, \texttt{TRANSFERRED\_TO} 93.4\%), while \texttt{CRITICIZES} is the weakest (9 of 23). Person--club edges that Wikidata confirms are 99.4\% correct when they have two or more pieces of evidence (176 of 177), whereas those it contradicts are 55.9\% correct (19 of 34).
+
+\paragraph{Final graph.} The final filter (Section~\ref{sec:filter}) was designed from this error analysis. Of the 400 sampled edges, 347 remain in the final graph and are a uniform sample of the 4,300 edges it keeps; 321 of them are correct (92.5\%, interval 89.2--94.8\%). The 774 added edges were graded separately on a new random sample of 150 (seed 2027) by the same judge and procedure; 145 are correct (96.7\%, interval 92.4--98.6\%). Weighting the two strata by their size, the final graph is 93.1\% correct (95\% interval 90.8--95.5\%).
 
 \paragraph{14B graph.} We graded 150 random edges of the 14B graph ourselves, labelling each edge correct, wrong or unsure against its evidence and our knowledge of the facts. It is 94.0\% correct (Wilson interval 89.0--96.8\%) when unsure edges count as wrong. Because the two graphs were graded by different procedures, the two figures are not directly comparable. On the edges both graphs share, however, the two procedures agree closely (97.1\% and 94.6\%). The 4B model therefore loses precision in the edges it finds alone, whereas edges found only by the 14B model are 86.7\% correct in its sample.
 
 \begin{table}[t]\centering\small
-\caption{The 4B and 14B graphs. Precision is graded on 400 random edges by an LLM judge (4B) and on 150 random edges by the authors (14B).}
+\caption{The final 4B graph and the 14B graph. Precision is graded by an LLM judge (4B, stratified over 347 retained and 150 added sampled edges) and by the authors on 150 random edges (14B).}
 \label{tab:graphs}
 \begin{tabular}{@{}lrr@{}}\toprule
 & Qwen3-4B (final) & Qwen3-14B\\\midrule
-Nodes / extracted edges & 2,046 / 4,924 & 2,147 / 5,111\\
-Nodes with a Wikidata identifier & 97.8\% & 97.9\%\\
-Edges with $\geq 2$ evidence sentences & 57.0\% & 56.9\%\\
-Edges with evidence in both languages & 19.8\% & 19.9\%\\
-Edges removed by the Wikidata filter & 1,795 & 980\\
-Shared edges & \multicolumn{2}{c}{3,901 (Jaccard 0.64)}\\
-Precision (95\% interval) & 86.2\% (82.5--89.3) & 94.0\% (89.0--96.8)\\\bottomrule
+Nodes / extracted edges & 2,506 / 5,074 & 2,147 / 5,111\\
+Nodes with a Wikidata identifier & 98.2\% & 97.9\%\\
+Edges with $\geq 2$ evidence sentences & 52.8\% & 56.9\%\\
+Edges with evidence in both languages & 19.2\% & 19.9\%\\
+Edges removed / added by the Wikidata filter & 2,419 / 774 & 980 / 0\\
+Shared edges & \multicolumn{2}{c}{3,625 (Jaccard 0.55)}\\
+Precision (95\% interval) & 93.1\% (90.8--95.5) & 94.0\% (89.0--96.8)\\\bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Error analysis}
-The 55 wrong edges in the judged sample fall into a few patterns:
+The 55 wrong edges in the sample of the first build fall into a few patterns:
 \begin{itemize}
 \item \textbf{The wrong club (23).} Most often, a player of the opposing team in a match report is attached to the other club: Brentford's Igor Thiago ``playing for'' Manchester United after scoring against them. The selling club is also taken for the buying one (Quansah ``joining'' Liverpool when Leverkusen bought him from Liverpool), and a club that buys a player and loans him back is recorded as the loan destination.
 \item \textbf{The wrong relation type (11).} Assistant and youth coaches are recorded as managing the first team (Carlos Queiroz, Rui Faria), former players as managers, and a club negotiating to sell a player as negotiating to sign him.
@@ -192,12 +193,12 @@ The 55 wrong edges in the judged sample fall into a few patterns:
 \item \textbf{Not a criticism (9) and other errors (1).} Praise, neutral comments, liking a post, or a referee booking a player were recorded as \texttt{CRITICIZES}.
 \item \textbf{An event that did not happen (1).} A transfer that collapsed was recorded as playing for the club.
 \end{itemize}
-Two of the patterns, reading the sentence in the wrong direction and confusing roles, reappear in question answering (Section~\ref{sec:qa}).
+The final filter removes 29 of these 55 edges, at the cost of 24 correct ones. Among the added edges, four of the five errors take the selling or lending club for the receiving one. Two of the patterns, reading the sentence in the wrong direction and confusing roles, reappear in question answering (Section~\ref{sec:qa}).
 
 % =====================================================================
 \section{Social Network Analysis}
 \subsection{Extracted graph}
-The extracted graph has density 0.0018 and average degree 3.6. Its largest connected component holds 2,039 of the 2,046 nodes. Club PageRank follows media attention: Manchester United (0.030), Chelsea (0.026), Arsenal (0.022), Liverpool (0.020), Tottenham Hotspur (0.019) and Manchester City (0.019). More than half of the edges (57\%) have at least two evidence sentences, and 974 edges have evidence in both languages.
+The extracted graph has density 0.0012 and average degree 3.1. Its largest connected component holds 2,432 of the 2,506 nodes. Club PageRank follows media attention: Chelsea (0.021), Manchester United (0.021), Arsenal (0.017), Liverpool (0.015), Tottenham Hotspur (0.015) and Manchester City (0.014), followed by Barcelona and Real Madrid, which enter through the Wikidata-confirmed edges. More than half of the edges (53\%) have at least two evidence sentences, and 974 edges have evidence in both languages.
 
 \subsection{Small world}
 We compare the average shortest path $L$ and the clustering coefficient $C$ of each network's largest component with the mean of 10 random $G(n,m)$ graphs that have the same number of nodes and edges:
@@ -209,16 +210,16 @@ A network is a small world when $\sigma > 1$. We also report an approximate $\om
 \label{tab:smallworld}
 \begin{tabular}{@{}lrrcccccc@{}}\toprule
 Network & Nodes & Edges & $L$ & $L_r$ & $C$ & $C_r$ & $\sigma$ & $\omega$\\\midrule
-Teammates & 1,433 & 41,258 & 2.438 & 2.054 & 0.441 & 0.040 & 9.23 & 0.244\\
-Teammates + played under & 1,482 & 46,591 & 2.325 & 2.024 & 0.436 & 0.042 & 8.95 & 0.279\\
-Transfer flow (clubs) & 194 & 2,169 & 2.162 & 1.949 & 0.456 & 0.116 & 3.55 & 0.264\\\bottomrule
+Teammates & 1,783 & 54,875 & 2.430 & 2.081 & 0.423 & 0.035 & 10.49 & 0.283\\
+Teammates + played under & 1,840 & 62,292 & 2.318 & 2.043 & 0.415 & 0.037 & 9.93 & 0.320\\
+Transfer flow (clubs) & 225 & 2,704 & 2.166 & 1.960 & 0.431 & 0.108 & 3.61 & 0.304\\\bottomrule
 \end{tabular}
 \end{table}
 
-All three networks are small worlds (Table~\ref{tab:smallworld}). Any two players are on average 2.4 teammate steps apart, while clustering is eleven times higher than in a random graph. Part of this clustering comes from the projection itself, since every squad forms a dense cluster.
+All three networks are small worlds (Table~\ref{tab:smallworld}). Any two players are on average 2.4 teammate steps apart, while clustering is twelve times higher than in a random graph. Part of this clustering comes from the projection itself, since every squad forms a dense cluster.
 
 \subsection{Centrality}
-In the teammate network, the highest degrees belong to much-travelled players: Danny Welbeck (203 teammates), Romelu Lukaku (185), Victor Moses and Raheem Sterling (175). The same names lead PageRank. The highest sampled betweenness belongs to long careers that bridge generations and clubs: Mark Hughes, James Milner, Danny Welbeck and Mark Schwarzer. In the extracted graph, coaches and pundits stand out instead, because they appear in many criticism edges.
+In the teammate network, the highest degrees belong to much-travelled players: Romelu Lukaku (229 teammates), Danny Welbeck (204), Alexis Sánchez (193) and Victor Moses (192). The same names lead PageRank. The highest sampled betweenness belongs to long careers that bridge generations, clubs and leagues: James Milner, Danny Welbeck, Cesc Fàbregas and Pepe Reina. Adding the played-under edges brings coaches to the top: José Mourinho has the second-highest degree, and Claudio Ranieri the highest betweenness.
 
 \subsection{Communities and nuclei}
 \begin{table}[t]\centering\small
@@ -226,26 +227,26 @@ In the teammate network, the highest degrees belong to much-travelled players: D
 \label{tab:communities}
 \begin{tabular}{@{}lccc@{}}\toprule
 Algorithm & Communities & Modularity & NMI with main club\\\midrule
-Leiden & 13 & 0.422 & 0.620\\
-Louvain & 11 & 0.406 & 0.593\\
-Label propagation & 7 & 0.001 & 0.027\\\bottomrule
+Leiden & 10 & 0.408 & 0.569\\
+Louvain & 13 & 0.399 & 0.592\\
+Label propagation & 7 & 0.000 & 0.022\\\bottomrule
 \end{tabular}\\[0.6em]
 \begin{tabular}{@{}rlcl@{}}\toprule
 Size & Main club & Nucleus $k$ & Typical members\\\midrule
-250 & Chelsea & 33 & César Azpilicueta, Romelu Lukaku, Victor Moses\\
-198 & Manchester United (older squads) & 38 & Jonny Evans, Darren Fletcher, Ryan Giggs\\
-152 & West Ham United & 16 & James Ward-Prowse, Cheikhou Kouyaté, Michail Antonio\\
-142 & Manchester United (recent squads) & 35 & Casemiro, Luke Shaw, Raphaël Varane\\
-128 & Tottenham Hotspur & 28 & Harry Kane, Ben Davies, Hugo Lloris\\
-115 & Arsenal & 37 & Héctor Bellerín, Reiss Nelson, Ainsley Maitland-Niles\\\bottomrule
+307 & Newcastle United, Everton & 30 & Andros Townsend, Dan Burn, Isaac Hayden\\
+292 & Juventus, Roma, Inter & 23 & Juan Cuadrado, Leonardo Bonucci, Gonzalo Higuaín\\
+247 & Barcelona, Real Madrid & 24 & Sergio Ramos, Lionel Messi, Achraf Hakimi\\
+190 & Arsenal & 38 & Héctor Bellerín, Reiss Nelson, Aaron Ramsey\\
+180 & Chelsea & 35 & César Azpilicueta, Ben Chilwell, Ruben Loftus-Cheek\\
+178 & Liverpool & 31 & Jordan Henderson, Virgil van Dijk, Mohamed Salah\\\bottomrule
 \end{tabular}
 \end{table}
 
-Leiden and Louvain reach a modularity of about 0.41--0.42, and their communities agree with each player's main club (NMI 0.62; Table~\ref{tab:communities}). Label propagation merges almost the whole network into one community, so it does not suit a network this dense. Interestingly, Manchester United splits into two communities, one for older and one for recent squads, because spells that do not overlap in time create no teammate edges.
+Leiden and Louvain reach a modularity of about 0.40--0.41, and their communities agree with each player's main club (NMI 0.57--0.59; Table~\ref{tab:communities}). Label propagation merges almost the whole network into one community, so it does not suit a network this dense. The Wikidata-confirmed edges outside the Premier League form their own communities, an Italian one and a Spanish one, which connect to the English clubs through players who moved between leagues.
 
-The $k$-core decomposition \cite{seidman1983network} gives the nucleus of the network. The maximum core is $k=41$ and holds 563 people (density 0.117). Core number and degree are strongly correlated (Spearman 0.937), and all of the 20 highest-PageRank players lie in the main core. Inside each community, the innermost core identifies the squad that held the community together. Nuclei with a high $k$ (Manchester United 38, Arsenal 37) indicate long, stable squads. The low nucleus of the West Ham community ($k=16$) indicates a community held together by turnover rather than by one core squad.
+The $k$-core decomposition \cite{seidman1983network} gives the nucleus of the network. The maximum core is $k=43$ and holds 665 people (density 0.104). Core number and degree are strongly correlated (Spearman 0.943), and all of the 20 highest-PageRank players lie in the main core. Inside each community, the innermost core identifies the squad that held the community together. Nuclei with a high $k$ (Arsenal 38, Chelsea 35) indicate long, stable squads. The lower nuclei of the Italian and Spanish communities ($k=23$ and 24) reflect that only the players connected to the Premier League are in the graph, so their squads are covered sparsely.
 
-\textbf{Robustness.} Every conclusion holds on the 14B graph: $\sigma=9.54$, $L=2.46$, $C=0.447$, Leiden modularity 0.434 with NMI 0.64, $k_{\max}=42$ with 562 people in the main core, and the same five leaders by PageRank. The smaller extraction model therefore changes individual edges but not the structure of the network.
+\textbf{Robustness.} The conclusions hold on the first 4B build ($\sigma=9.23$, Leiden modularity 0.422 with NMI 0.62, $k_{\max}=41$) and on the 14B graph ($\sigma=9.54$, Leiden modularity 0.434 with NMI 0.64, $k_{\max}=42$). The extraction model and the filter therefore change individual edges but not the structure of the network.
 
 % =====================================================================
 \section{Multi-hop Question Answering}\label{sec:qa}
@@ -288,7 +289,7 @@ The first plan comes from a single greedy call. Six checks then run without any 
 If a check fires, the model re-plans once with reasoning enabled, receiving the problems as feedback. The new plan replaces the fast plan only if it raises strictly fewer problems. Reasoning calls are streamed, because the tunnel used for serving cuts responses that start after 100\,s.
 
 \subsection{Answers, interface and serving}
-Answer rows are rendered by code, never written by the model. Each row of a single-hop news relation cites its own evidence sentence and article; derived results are explained by the drawn path. The Streamlit interface has three pages:
+Answer rows are rendered by code, never written by the model. Each row of a single-hop news relation cites its own evidence sentence and article; derived results are explained by the drawn path. This is the local search of GraphRAG. For global questions about the whole network (``\vi{Mạng đồng đội chia thành những cộng đồng nào?}''), we follow its global search: each Leiden community of the teammate network gets a fact sheet computed on the graph (main clubs, nucleus, most central people, the coaches most members played under), Qwen3-4B writes a three-to-four-sentence summary from that sheet only, and the question is answered from the summaries of the communities it names, citing them as [C1], [C2], \dots The Streamlit interface has three pages:
 \begin{itemize}
 \item a \emph{network overview}: small world, communities, $k$-core nuclei and central people;
 \item a \emph{node portrait}: degree, PageRank and core number with their ranks, the person's community and its nucleus, an interactive ego network, the extracted relations and the latest evidence sentences;
@@ -329,7 +330,7 @@ Hop planner + reasoning & 23 / 24 & 23.8\,s\\\bottomrule
 \end{table}
 
 \begin{table}[t]\centering\small
-\caption{Planner variants on the development (v2) and held-out (v2b) sets. Time is the mean (median) seconds per question.}
+\caption{Planner variants on the development (v2) and held-out (v2b) sets. Time is the mean (median) seconds per question. All rows but the last were run on the 14B graph; reference answers are recomputed on each graph.}
 \label{tab:ablation}
 \begin{tabular}{@{}lcccc@{}}\toprule
 & \multicolumn{2}{c}{v2 (dev)} & \multicolumn{2}{c}{v2b (held-out)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
@@ -340,7 +341,8 @@ One call, 20 fixed examples & 78 & 2.3 & 73 & 2.0\\
 \quad + role labels in the prompt & 83 & 3.7 & 88 & 4.1\\
 Always reasoning & 92 & 30.6 & 94 & 28.6\\
 \textbf{Fast plan + checks + selective reasoning} & \textbf{98} & 9.9 (1.7) & \textbf{95} & 6.7 (1.8)\\
-\quad fast plan alone (no escalation) & 82 & -- & 84 & --\\\bottomrule
+\quad fast plan alone (no escalation) & 82 & -- & 84 & --\\\midrule
+Final system on the final graph & 96 & 13.0 (1.8) & 97 & 7.8 (1.8)\\\bottomrule
 \end{tabular}
 \end{table}
 
@@ -350,16 +352,16 @@ Always reasoning & 92 & 30.6 & 94 & 28.6\\
 
 \textbf{Knowledge belongs in checks, not prompts.} Adding role labels to the prompt fixed the direction of coach--player questions, but it broke others, for instance by reversing a question about a person who was both player and coach. Overall it lowered accuracy by 1--3 points. The same knowledge used as a check (V2) fixes those questions without side effects.
 
-\textbf{Selective reasoning.} Always-on reasoning is accurate (94\%) but slow (28.6\,s, 90th percentile 48\,s), and it makes its own errors. For example, it confuses the aggregate club-to-club transfer flow with individual transfers, and it shortens ``coaches of the players of a club'' to ``coaches of the club''. The fast planner gets most of those questions right. Escalating only the 17--21\% of plans that fail a check combines the strengths of both: 98\% on the development set and 95\% on the held-out set. Escalation repaired 11--16 plans and broke none, and the median time per question stays below 2\,s. On the final 4B graph, the held-out accuracy is 96\%.
+\textbf{Selective reasoning.} Always-on reasoning is accurate (94\%) but slow (28.6\,s, 90th percentile 48\,s), and it makes its own errors. For example, it confuses the aggregate club-to-club transfer flow with individual transfers, and it shortens ``coaches of the players of a club'' to ``coaches of the club''. The fast planner gets most of those questions right. Escalating only the 17--21\% of plans that fail a check combines the strengths of both: 98\% on the development set and 95\% on the held-out set. Escalation repaired 11--16 plans and broke none, and the median time per question stays below 2\,s. On the final graph the system answers 96 development and 97 held-out questions; escalation fires on 23--29 plans, repairs 12--16 and again breaks none. Two of the four development failures ask about a club and a coach that the 4B graph does not contain.
 
-\textbf{Remaining errors.} On the held-out set, the final system still fails five questions. Two are existence questions answered with a count of zero instead of an empty list; the meaning is the same, so a lenient score would give 97\%. Two read ``who criticised X'' in the wrong direction; no check can catch this, since both directions return rows. The last one chooses ``appointed by'' instead of ``managed''.
+\textbf{Remaining errors.} On the held-out set and the final graph, the system fails three questions. Two are existence questions answered with a count of zero instead of an empty list; the meaning is the same, so a lenient score would give 99\%. The third reads ``who criticised X'' in the wrong direction; no check can catch this, since both directions return rows.
 
 \subsection{Limitations}
-The v2 and v2b benchmarks come from the same phrasing templates, so v2b is held out in entities but not in phrasing. Because the checks were designed from errors on v2, the scores on generated questions are optimistic. A benchmark written by people, evaluated end to end including entity linking, is needed for a realistic estimate. Precision of the 4B graph is graded by an LLM judge without human verification, and that of the 14B graph by the authors, so the two figures come from different procedures. Derived networks depend on the completeness of career dates in Wikidata.
+The v2 and v2b benchmarks come from the same phrasing templates, so v2b is held out in entities but not in phrasing. Because the checks were designed from errors on v2, the scores on generated questions are optimistic. A benchmark written by people, evaluated end to end including entity linking, is needed for a realistic estimate. Precision of the 4B graph is graded by an LLM judge without human verification, and that of the 14B graph by the authors, so the two figures come from different procedures. The filter was designed from the error analysis of the same sample that measures the retained edges. Keeping Wikidata-confirmed edges also favours people and clubs that Wikidata covers well. Derived networks depend on the completeness of career dates in Wikidata.
 
 % =====================================================================
 \section{Conclusion}
-We built a bilingual, evidence-backed Premier League social network of 2,046 nodes and 4,924 edges, with a 4B model doing all of the language work. Judged against the source articles, the graph is 86.2\% precise and 92.6\% on edges with at least two pieces of evidence; edges shared with a 14B model are 94.6\% correct, and the gap lies in edges only the smaller model finds. The derived networks are small worlds whose communities and $k$-core nuclei follow squads, and these conclusions do not depend on which model extracted the graph. For question answering, a small model plans much better than it writes queries. Its remaining mistakes are systematic, so deterministic checks with selective reasoning work where self-consistency voting does not, reaching 95\% on held-out questions at interactive speed. Future work includes a human-written, end-to-end benchmark, human verification of the LLM judge, a stricter filter for single-evidence and \texttt{CRITICIZES} edges, and checks for relation direction that do not rely on roles.
+We built a bilingual, evidence-backed Premier League social network of 2,506 nodes and 5,074 edges, with a 4B model doing all of the language work. An error analysis by an LLM judge guided a Wikidata filter that raised precision from 86.2\% to 93.1\%. The derived networks are small worlds whose communities and $k$-core nuclei follow squads, and these conclusions do not depend on which model extracted the graph. For question answering, a small model plans much better than it writes queries. Its remaining mistakes are systematic, so deterministic checks with selective reasoning work where self-consistency voting does not, reaching 97\% on held-out questions at interactive speed. Future work includes a human-written, end-to-end benchmark, human verification of the LLM judge, better extraction of criticism, which the filter now mostly removes, and checks for relation direction that do not rely on roles.
 
 \section*{Data and Code Availability}
 Code, the graph (nodes, edges, source-article links, derived networks), network-analysis results, graded samples and benchmarks are available at \url{https://github.com/minquanle/premier-league-graph}. Article texts and evidence sentences are not redistributed, for copyright reasons. Every edge links to its source articles.

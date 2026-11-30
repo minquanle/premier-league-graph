@@ -4,7 +4,7 @@ Every step is returned so the interface can show the reasoning: linked entities,
 the plan with the number of entities reached after each hop, the automatic checks, the Cypher query,
 the answer rows bound to their news evidence, and the edges to draw.
 """
-from . import agent, portrait
+from . import agent, communities, portrait
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
 from .linking import link
@@ -18,6 +18,8 @@ PRESENT_CUES = ('hien tai', 'dang thi dau', 'dang dan dat', 'bay gio')
 
 def route(question, params):
     q = fold(question)
+    if communities.is_global(question, params):
+        return 'global'
     if not params or any(cue in q for cue in ANALYTICS_CUES):
         return 'analytics'
     return 'planner'
@@ -78,6 +80,20 @@ def ask(client, graph, question, params=None):
         return {**out, 'ok': False, 'stage': 'linking', 'message': str(error)}
     out['params'] = params
     out['route'] = route(question, params)
+
+    if out['route'] == 'global':
+        run = graph.run('MATCH (n:FootballEntity) RETURN n.dataset_id AS run LIMIT 1')[0]['run']
+        summaries = communities.load(run)
+        if summaries:
+            text, used = communities.answer(client, question, summaries)
+            m = portrait.network_measures(graph)
+            members = [n for s in summaries if s['id'] in used for n in s['nucleus']['members'][:4]]
+            ids = [m['ids'][n] for n in members if n in m['ids']]
+            edges = [(m['names'][a], 'TEAMMATE_OF', m['names'][b]) for a, b in m['network'].subgraph(ids).edges()]
+            return {**out, 'ok': True, 'communities': [s for s in summaries if s['id'] in used],
+                    'answer': text, 'edges': edges}
+        out['route'] = 'analytics'
+        out['notes'].append('Chưa có tóm tắt cộng đồng cho graph này; dùng công cụ phân tích.')
 
     if out['route'] == 'analytics':
         try:

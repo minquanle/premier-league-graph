@@ -4,6 +4,8 @@ Every step is returned so the interface can show the reasoning: linked entities,
 the plan with the number of entities reached after each hop, the automatic checks, the Cypher query,
 the answer rows bound to their news evidence, and the edges to draw.
 """
+import re
+
 from . import agent, communities, portrait
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
@@ -14,6 +16,19 @@ ANALYTICS_CUES = ('pagerank', 'xep hang', 'trung tam', 'anh huong', 'quan trong 
                   'loi mang', 'cot loi', 'cong dong', 'thuoc nhom', 'nhom nao', 'noi voi nhau', 'ket noi voi',
                   'duong di', 'qua nhung ai', 'nhieu cau thu nhat', 'k-core', 'k core')
 PRESENT_CUES = ('hien tai', 'dang thi dau', 'dang dan dat', 'bay gio')
+
+
+DEFAULT_LIMIT, MAX_LIMIT = 20, 100
+
+
+def requested_limit(question):
+    """How many results the question asks for: "15 cầu thủ", "liệt kê 30", "tất cả"; else the default."""
+    q = fold(question)
+    if re.search(r'\b(tat ca|toan bo|day du)\b', q):
+        return MAX_LIMIT
+    m = (re.search(r'\b(\d{1,3})\s*(cau thu|nguoi|clb|cau lac bo|hlv|doi|ten|ket qua|thanh vien|cai)', q)
+         or re.search(r'\b(?:liet ke|ke ten|neu|top|cho toi)\s*(\d{1,3})\b', q))
+    return max(1, min(int(m.group(1)), MAX_LIMIT)) if m else DEFAULT_LIMIT
 
 
 def route(question, params):
@@ -108,7 +123,7 @@ def ask(client, graph, question, params=None):
             out['route'] = 'planner'
             out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
 
-    result = agent.generate_v3(client, graph, question, params)
+    result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question))
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
     if not result['ok']:
         message = ('Câu hỏi nằm ngoài những gì đồ thị lưu trữ.' if result.get('unsupported')

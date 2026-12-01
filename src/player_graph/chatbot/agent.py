@@ -122,8 +122,10 @@ def _edge(hop):
     return {'out': f'-[:{rel}]->', 'in': f'<-[:{rel}]-', 'any': f'-[:{rel}]-'}[direction]
 
 
-def compile_plan(plan, types):
-    """Plan -> one read-only Cypher query, in the same style as the reference queries."""
+def compile_plan(plan, types, limit=10):
+    """Plan -> one read-only Cypher query, in the same style as the reference queries (LIMIT 10 by default,
+    as in the benchmarks; the app passes the number of results the user asked for)."""
+    limit = max(1, min(int(limit), 100))
     answer_type = check(plan, types)
     patterns = []
     for c, chain in enumerate(plan['chains']):
@@ -138,7 +140,7 @@ def compile_plan(plan, types):
     match = 'MATCH ' + ', '.join(patterns)
     if plan['output'] == 'count':
         return match + ' RETURN count(DISTINCT ans) AS count LIMIT 10', answer_type
-    return match + ' RETURN DISTINCT ans.canonical_name AS name ORDER BY name LIMIT 10', answer_type
+    return match + f' RETURN DISTINCT ans.canonical_name AS name ORDER BY name LIMIT {limit}', answer_type
 
 
 def trace(graph, plan, params, types):
@@ -343,7 +345,7 @@ def _try_plan(response, types):
         return None, str(error)[:300], False
 
 
-def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_tokens=6144):
+def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_tokens=6144, limit=10):
     """Fast planner -> deterministic checks -> one thinking re-plan only when a check fires.
 
     Measured on the benchmarks: extra votes never changed an answer (wrong plans were unanimous),
@@ -358,7 +360,7 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     roles = verify.effective_roles(graph, [v for key, v in params.items() if types[key] == 'Person'])
 
     def assess(plan):
-        cypher, _ = compile_plan(plan, types)
+        cypher, _ = compile_plan(plan, types, limit)
         rows = graph.run(cypher, params)
         return rows, verify.check_plan(plan, question, params, types, roles, HOPS, rows)
 
@@ -392,7 +394,7 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     info = {'attempts': attempts, 'escalated': escalated, 'thinking': escalated, 'fast': fast, 'checks': problems}
     if plan is None:
         return {'ok': False, 'unsupported': unsupported, **info}
-    cypher, answer_type = compile_plan(plan, types)
+    cypher, answer_type = compile_plan(plan, types, limit)
     return {'ok': True, 'plan': plan, 'query': cypher, 'rows': rows, 'answer_type': answer_type,
             'provenance': provenance(plan, types), **info}
 

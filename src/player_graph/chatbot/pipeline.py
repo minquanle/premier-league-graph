@@ -4,7 +4,9 @@ Every step is returned so the interface can show the reasoning: linked entities,
 the plan with the number of entities reached after each hop, the automatic checks, the Cypher query,
 the answer rows bound to their news evidence, and the edges to draw.
 """
-from . import agent, portrait
+import re
+
+from . import agent, communities, portrait
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
 from .linking import link
@@ -16,8 +18,42 @@ ANALYTICS_CUES = ('pagerank', 'xep hang', 'trung tam', 'anh huong', 'quan trong 
 PRESENT_CUES = ('hien tai', 'dang thi dau', 'dang dan dat', 'bay gio')
 
 
+DEFAULT_LIMIT, MAX_LIMIT = 20, 100
+
+
+def requested_limit(question):
+    """How many results the question asks for: "15 cầu thủ", "liệt kê 30", "tất cả"; else the default."""
+    q = fold(question)
+    if re.search(r'\b(tat ca|toan bo|day du)\b', q):
+        return MAX_LIMIT
+    m = (re.search(r'\b(\d{1,3})\s*(cau thu|nguoi|clb|cau lac bo|hlv|doi|ten|ket qua|thanh vien|cai)', q)
+         or re.search(r'\b(?:liet ke|ke ten|neu|top|cho toi)\s*(\d{1,3})\b', q))
+    return max(1, min(int(m.group(1)), MAX_LIMIT)) if m else DEFAULT_LIMIT
+
+
+COUNT_NOUN = r'(\d{1,3})\s+(cau thu|huan luyen vien|hlv|nguoi dai dien|cau lac bo|clb)'
+
+
+def split_compound(question):
+    """'15 cầu thủ và 5 HLV của Liverpool' -> ['… 15 cầu thủ của Liverpool', '… 5 HLV của Liverpool'], else None."""
+    import unicodedata
+    question = unicodedata.normalize('NFC', question)
+    q = fold(question)  # same length as the NFC text, so offsets carry over
+    found = list(re.finditer(COUNT_NOUN, q))
+    if len(found) < 2:
+        return None
+    for left, right in zip(found, found[1:]):
+        if not re.fullmatch(r'\s*(,|va|,\s*va|cung)\s*', q[left.end():right.start()]):
+            return None
+    head = question[:found[0].start()].strip() or 'Kể tên'
+    tail = question[found[-1].end():].strip()
+    return [' '.join(x for x in (head, question[m.start():m.end()], tail) if x) for m in found]
+
+
 def route(question, params):
     q = fold(question)
+    if communities.is_global(question, params):
+        return 'global'
     if not params or any(cue in q for cue in ANALYTICS_CUES):
         return 'analytics'
     return 'planner'
@@ -69,6 +105,16 @@ def _tool_edges(graph, name, rows):
 
 
 def ask(client, graph, question, params=None):
+    parts = split_compound(question) if params is None else None
+    if parts:
+        # One plan returns one kind of answer: ask each part on its own and show them together.
+        results = [(part, ask(client, graph, part)) for part in parts]
+        merged = {}
+        for _, r in results:
+            merged.update(r.get('params') or {})
+        return {'question': question, 'notes': [], 'ok': any(r['ok'] for _, r in results), 'route': 'compound',
+                'params': merged, 'parts': results,
+                'message': next((r.get('message') for _, r in results if not r['ok']), '')}
     out = {'question': question, 'notes': []}
     if any(cue in fold(question) for cue in PRESENT_CUES):
         out['notes'].append('Đồ thị lưu quan hệ đã được báo chí ghi nhận theo thời gian, không phải trạng thái hiện tại.')
@@ -79,6 +125,20 @@ def ask(client, graph, question, params=None):
     out['params'] = params
     out['route'] = route(question, params)
 
+    if out['route'] == 'global':
+        run = graph.run('MATCH (n:FootballEntity) RETURN n.dataset_id AS run LIMIT 1')[0]['run']
+        summaries = communities.load(run)
+        if summaries:
+            text, used = communities.answer(client, question, summaries)
+            m = portrait.network_measures(graph)
+            members = [n for s in summaries if s['id'] in used for n in s['nucleus']['members'][:4]]
+            ids = [m['ids'][n] for n in members if n in m['ids']]
+            edges = [(m['names'][a], 'TEAMMATE_OF', m['names'][b]) for a, b in m['network'].subgraph(ids).edges()]
+            return {**out, 'ok': True, 'communities': [s for s in summaries if s['id'] in used],
+                    'answer': text, 'edges': edges}
+        out['route'] = 'analytics'
+        out['notes'].append('Chưa có tóm tắt cộng đồng cho graph này; dùng công cụ phân tích.')
+
     if out['route'] == 'analytics':
         try:
             name, args, _ = choose_tool(client, question, params)
@@ -88,11 +148,12 @@ def ask(client, graph, question, params=None):
         except Exception as error:
             if not params:
                 return {**out, 'ok': False, 'stage': 'analytics',
-                        'message': 'Câu hỏi về toàn mạng nhưng chưa khớp công cụ phân tích nào (' + str(error)[:80] + ').'}
+                        'message': 'Không nhận ra cầu thủ, HLV hay CLB nào trong câu hỏi. Hãy viết tên đầy đủ hơn '
+                                   '(ví dụ “Liverpool”, “Harry Kane”), hoặc hỏi về toàn mạng như PageRank, lõi, cộng đồng.'}
             out['route'] = 'planner'
             out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
 
-    result = agent.generate_v3(client, graph, question, params)
+    result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question))
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
     if not result['ok']:
         message = ('Câu hỏi nằm ngoài những gì đồ thị lưu trữ.' if result.get('unsupported')

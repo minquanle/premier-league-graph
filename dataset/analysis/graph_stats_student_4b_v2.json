@@ -1,0 +1,171 @@
+{
+  "created_at": "2026-11-30T11:30:18.852618+07:00",
+  "run_name": "student_4b_v2",
+  "nodes": 2506,
+  "edges": 5074,
+  "nodes_by_type": {
+    "Person": 2260,
+    "Club": 246
+  },
+  "person_roles": {
+    "Player": 1950,
+    "Coach": 210,
+    "Coach+Player": 66,
+    "unknown": 31,
+    "Player+Coach": 3
+  },
+  "nodes_by_scope": {
+    "core": 1678,
+    "context": 828
+  },
+  "nodes_with_wikidata_qid": 2461,
+  "edges_by_type": {
+    "PLAYS_FOR": 2989,
+    "TRANSFERRED_TO": 817,
+    "MANAGES": 515,
+    "LOANED_TO": 240,
+    "APPOINTED_MANAGER_OF": 126,
+    "DISMISSED_MANAGER": 126,
+    "EXTENDED_CONTRACT_WITH": 113,
+    "REPRESENTS": 53,
+    "CRITICIZES": 50,
+    "NEGOTIATES_TO_SIGN": 29,
+    "RESIGNED_FROM": 11,
+    "CONFLICTS_WITH": 5
+  },
+  "relation_types_observed": 12,
+  "edges_with_multiple_evidence": 2678,
+  "edges_by_evidence_language": {
+    "vi": 3603,
+    "en": 497,
+    "en+vi": 974
+  },
+  "density_undirected": 0.00122,
+  "average_degree": 3.06,
+  "connected_components": 30,
+  "largest_component_nodes": 2432,
+  "top_degree": [
+    [
+      "Chelsea",
+      194
+    ],
+    [
+      "Manchester United",
+      188
+    ],
+    [
+      "Arsenal",
+      149
+    ],
+    [
+      "Liverpool",
+      131
+    ],
+    [
+      "Tottenham Hotspur",
+      131
+    ],
+    [
+      "Manchester City",
+      124
+    ],
+    [
+      "FC Barcelona",
+      110
+    ],
+    [
+      "Real Madrid",
+      107
+    ],
+    [
+      "AC Milan",
+      92
+    ],
+    [
+      "Newcastle United",
+      86
+    ],
+    [
+      "West Ham United",
+      82
+    ],
+    [
+      "Everton",
+      81
+    ],
+    [
+      "Bayern Munich",
+      77
+    ],
+    [
+      "Aston Villa",
+      77
+    ],
+    [
+      "Fulham",
+      75
+    ]
+  ],
+  "top_pagerank": [
+    [
+      "Chelsea",
+      0.021
+    ],
+    [
+      "Manchester United",
+      0.0208
+    ],
+    [
+      "Arsenal",
+      0.0173
+    ],
+    [
+      "Liverpool",
+      0.015
+    ],
+    [
+      "Tottenham Hotspur",
+      0.015
+    ],
+    [
+      "Manchester City",
+      0.0137
+    ],
+    [
+      "FC Barcelona",
+      0.0129
+    ],
+    [
+      "Real Madrid",
+      0.0118
+    ],
+    [
+      "AC Milan",
+      0.0104
+    ],
+    [
+      "Newcastle United",
+      0.0102
+    ],
+    [
+      "West Ham United",
+      0.0094
+    ],
+    [
+      "Everton",
+      0.0092
+    ],
+    [
+      "Bayern Munich",
+      0.009
+    ],
+    [
+      "Fulham",
+      0.0089
+    ],
+    [
+      "AS Roma",
+      0.0088
+    ]
+  ]
+}

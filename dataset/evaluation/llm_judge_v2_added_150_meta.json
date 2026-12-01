@@ -1,0 +1,17 @@
+{
+  "judge_model": "Claude Opus 5.5 (claude-opus-5-5), chạy trong Claude Code",
+  "date": "2026-11-29",
+  "n": 150,
+  "counts": {
+    "D": 145,
+    "S": 5,
+    "K": 0
+  },
+  "error_types": {
+    "sai_clb": 4,
+    "sai_loai": 1
+  },
+  "articles_opened": 185,
+  "articles_failed": 0,
+  "notes": "Đầu vào: sample_v2_added_150.csv (150 cạnh, 234 URL, 185 URL duy nhất). Tải tuần tự cả 185 URL, tất cả trả HTTP 200; văn bản trích bằng selector thân bài của từng báo (VnExpress, Nhân Dân, Bóng Đá+), riêng Viet Nam News dùng trafilatura vì thân bài không bọc thẻ <p>. Judge đọc các đoạn nhắc tới chủ thể/đối tượng theo thứ tự URL, dừng khi có một bài ủng hộ; đọc toàn văn với cạnh mơ hồ. url_da_doc ghi các bài làm căn cứ. Quy tắc như lần chấm 400 cạnh: PLAYS_FOR/MANAGES chấp nhận quan hệ quá khứ; HLV tạm quyền tính là đúng; thỏa thuận chuyển nhượng đã chốt với phí xác định tính là TRANSFERRED_TO; CLB bán hoặc CLB chủ quản cho mượn bị ghi là CLB nhận là sai_clb; cầu thủ bị ghi MANAGES là sai_loai. Cầu thủ chỉ xuất hiện trong đội hình ra sân, danh sách dự bị hoặc danh sách chấn thương của CLB được tính là PLAYS_FOR đúng. Các cạnh thuộc bản graph v2, không có trong dataset/ nên không tra được mã Wikidata; thực thể chỉ có họ (Costa, #35) được chấm theo tên trong bài. Một số bài đăng năm 2026 mô tả sự kiện sau mốc kiến thức của judge (Mourinho ở Real, Amorim ở Milan...); chấm theo nội dung bài như yêu cầu. Phân bố theo quan hệ: APPOINTED_MANAGER_OF {'D': 3}; DISMISSED_MANAGER {'D': 1}; EXTENDED_CONTRACT_WITH {'D': 3}; LOANED_TO {'D': 2, 'S': 2}; MANAGES {'D': 9, 'S': 1}; PLAYS_FOR {'D': 115}; TRANSFERRED_TO {'D': 12, 'S': 2}."
+}

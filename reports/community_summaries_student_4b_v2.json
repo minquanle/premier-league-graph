@@ -1,0 +1,707 @@
+{
+ "run": "student_4b_v2",
+ "created_at": "2026-11-30T11:42:56",
+ "model": "qwen3-4b",
+ "communities": [
+  {
+   "id": "C1",
+   "size": 259,
+   "main_clubs": [
+    [
+     "Napoli",
+     39
+    ],
+    [
+     "AS Roma",
+     37
+    ],
+    [
+     "Juventus",
+     32
+    ],
+    [
+     "AC Milan",
+     27
+    ],
+    [
+     "Inter Milan",
+     25
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Luciano Spalletti",
+     61
+    ],
+    [
+     "Massimiliano Allegri",
+     57
+    ],
+    [
+     "Claudio Ranieri",
+     54
+    ],
+    [
+     "Antonio Conte",
+     45
+    ],
+    [
+     "Walter Mazzarri",
+     45
+    ]
+   ],
+   "central_people": [
+    "Pepe Reina",
+    "Zlatan Ibrahimović",
+    "Gonzalo Higuaín",
+    "Juan Cuadrado",
+    "Martín Cáceres",
+    "Leandro Paredes"
+   ],
+   "nucleus": {
+    "k": 19,
+    "size": 69,
+    "members": [
+     "Juan Cuadrado",
+     "Leonardo Spinazzola",
+     "Giorgio Chiellini",
+     "Leonardo Bonucci",
+     "Gonzalo Higuaín",
+     "Goran Pandev"
+    ]
+   },
+   "title": "Cộng đồng Napoli",
+   "summary": "Cộng đồng này xoay quanh CLB Napoli, với hạt nhân gồm 6 thành viên có độ gắn kết cao (k=19). Pepe Reina, Zlatan Ibrahimović, Gonzalo Higuaín và Juan Cuadrado là những người trung tâm. Nhiều thành viên từng chơi dưới quyền HLV Luciano Spalletti."
+  },
+  {
+   "id": "C2",
+   "size": 247,
+   "main_clubs": [
+    [
+     "Newcastle United",
+     54
+    ],
+    [
+     "Everton",
+     32
+    ],
+    [
+     "Aston Villa",
+     23
+    ],
+    [
+     "Southampton",
+     19
+    ],
+    [
+     "Burnley",
+     18
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Steve Bruce",
+     47
+    ],
+    [
+     "Rafael Benítez",
+     44
+    ],
+    [
+     "Sean Dyche",
+     36
+    ],
+    [
+     "Marco Silva",
+     32
+    ],
+    [
+     "Ronald Koeman",
+     32
+    ]
+   ],
+   "central_people": [
+    "Lucas Digne",
+    "Kieran Trippier",
+    "Ross Barkley",
+    "Javier Manquillo",
+    "Maarten Stekelenburg",
+    "Ademola Lookman"
+   ],
+   "nucleus": {
+    "k": 31,
+    "size": 32,
+    "members": [
+     "Matt Targett",
+     "Jacob Murphy",
+     "Papiss Cissé",
+     "Jamaal Lascelles",
+     "Anthony Gordon",
+     "Isaac Hayden"
+    ]
+   },
+   "title": "Cộng đồng Newcastle",
+   "summary": "Cộng đồng xoay quanh CLB Newcastle United, với hạt nhân gồm 6 thành viên có độ gắn kết 31. Những người trung tâm bao gồm Lucas Digne, Kieran Trippier, Ross Barkley, Javier Manquillo và Ademola Lookman. HLV Steve Bruce là người mà nhiều thành viên từng chơi dưới quyền."
+  },
+  {
+   "id": "C3",
+   "size": 226,
+   "main_clubs": [
+    [
+     "Manchester United",
+     131
+    ],
+    [
+     "Crystal Palace",
+     21
+    ],
+    [
+     "Sunderland",
+     12
+    ],
+    [
+     "West Bromwich Albion",
+     11
+    ],
+    [
+     "Leicester City",
+     10
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Alex Ferguson",
+     87
+    ],
+    [
+     "David Moyes",
+     57
+    ],
+    [
+     "Ole Gunnar Solskjær",
+     52
+    ],
+    [
+     "Erik ten Hag",
+     46
+    ],
+    [
+     "Louis van Gaal",
+     44
+    ]
+   ],
+   "central_people": [
+    "Ashley Young",
+    "Tom Heaton",
+    "Cristiano Ronaldo",
+    "Jonny Evans",
+    "Paul Pogba",
+    "Nemanja Matić"
+   ],
+   "nucleus": {
+    "k": 38,
+    "size": 39,
+    "members": [
+     "Jonny Evans",
+     "David de Gea",
+     "Phil Jones",
+     "Jesse Lingard",
+     "Sam Johnstone",
+     "Wayne Rooney"
+    ]
+   },
+   "title": "Cộng đồng Manchester United",
+   "summary": "Cộng đồng này xoay quanh CLB Manchester United, với hạt nhân gồm Jonny Evans, David de Gea, Phil Jones, Jesse Lingard và Sam Johnstone, có độ gắn kết là 38. Những người trung tâm bao gồm Ashley Young, Tom Heaton, Cristiano Ronaldo, Jonny Evans, Paul Pogba và Nemanja Matić. Nhiều thành viên từng chơi dưới quyền HLV Alex Ferguson, David Moyes, Ole Gunnar Solskjær, Erik ten Hag và Louis van Gaal."
+  },
+  {
+   "id": "C4",
+   "size": 223,
+   "main_clubs": [
+    [
+     "Chelsea",
+     113
+    ],
+    [
+     "Leicester City",
+     34
+    ],
+    [
+     "Brighton and Hove Albion",
+     28
+    ],
+    [
+     "AC Milan",
+     14
+    ],
+    [
+     "Arsenal",
+     12
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Enzo Maresca",
+     55
+    ],
+    [
+     "Graham Potter",
+     48
+    ],
+    [
+     "Claudio Ranieri",
+     44
+    ],
+    [
+     "Frank Lampard",
+     42
+    ],
+    [
+     "Antonio Conte",
+     41
+    ]
+   ],
+   "central_people": [
+    "Romelu Lukaku",
+    "Victor Moses",
+    "Danny Drinkwater",
+    "Cesc Fàbregas",
+    "Tammy Abraham",
+    "Conor Gallagher"
+   ],
+   "nucleus": {
+    "k": 34,
+    "size": 36,
+    "members": [
+     "Ben Chilwell",
+     "César Azpilicueta",
+     "Ruben Loftus-Cheek",
+     "Kepa Arrizabalaga",
+     "Ethan Ampadu",
+     "Victor Moses"
+    ]
+   },
+   "title": "Cộng đồng Chelsea",
+   "summary": "Cộng đồng này xoay quanh CLB Chelsea, với hạt nhân gồm Ben Chilwell, César Azpilicueta, Ruben Loftus-Cheek, Kepa Arrizabalaga và Victor Moses, có độ gắn kết 34. Những người trung tâm bao gồm Romelu Lukaku, Danny Drinkwater và Cesc Fàbregas. Nhiều thành viên từng chơi dưới quyền HLV Enzo Maresca và Graham Potter."
+  },
+  {
+   "id": "C5",
+   "size": 195,
+   "main_clubs": [
+    [
+     "Real Madrid",
+     53
+    ],
+    [
+     "Bayern Munich",
+     32
+    ],
+    [
+     "Paris Saint-Germain",
+     31
+    ],
+    [
+     "Atletico Madrid",
+     26
+    ],
+    [
+     "RB Leipzig",
+     13
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Carlo Ancelotti",
+     71
+    ],
+    [
+     "Julen Lopetegui",
+     47
+    ],
+    [
+     "José Mourinho",
+     42
+    ],
+    [
+     "Zinedine Zidane",
+     35
+    ],
+    [
+     "Luis Enrique",
+     32
+    ]
+   ],
+   "central_people": [
+    "Álvaro Morata",
+    "Alphonse Areola",
+    "Ángel Di María",
+    "Luka Modrić",
+    "Sergio Ramos",
+    "Casemiro"
+   ],
+   "nucleus": {
+    "k": 24,
+    "size": 53,
+    "members": [
+     "Sergio Ramos",
+     "Marco Asensio",
+     "Achraf Hakimi",
+     "Keylor Navas",
+     "Lucas Hernandez",
+     "David Alaba"
+    ]
+   },
+   "title": "Cộng đồng Real Madrid",
+   "summary": "Cộng đồng này xoay quanh CLB Real Madrid với 53 thành viên. Hạt nhân gồm Sergio Ramos, Marco Asensio, Achraf Hakimi, Keylor Navas và Lucas Hernandez, có độ gắn kết k=24. Những người trung tâm khác bao gồm Álvaro Morata, Alphonse Areola, Ángel Di María, Luka Modrić và Casemiro. Nhiều thành viên từng chơi dưới quyền HLV Carlo Ancelotti, Julen Lopetegui, José Mourinho, Zinedine Zidane và Luis Enrique."
+  },
+  {
+   "id": "C6",
+   "size": 175,
+   "main_clubs": [
+    [
+     "Tottenham Hotspur",
+     77
+    ],
+    [
+     "Fulham",
+     19
+    ],
+    [
+     "Watford",
+     11
+    ],
+    [
+     "Liverpool",
+     10
+    ],
+    [
+     "Villarreal",
+     7
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Harry Redknapp",
+     39
+    ],
+    [
+     "Mauricio Pochettino",
+     39
+    ],
+    [
+     "José Mourinho",
+     35
+    ],
+    [
+     "Ange Postecoglou",
+     34
+    ],
+    [
+     "André Villas-Boas",
+     31
+    ]
+   ],
+   "central_people": [
+    "Christian Eriksen",
+    "Fraser Forster",
+    "Sergio Reguilón",
+    "Emmanuel Adebayor",
+    "Pierre-Emile Højbjerg",
+    "Gareth Bale"
+   ],
+   "nucleus": {
+    "k": 27,
+    "size": 33,
+    "members": [
+     "Ben Davies",
+     "Harry Kane",
+     "Hugo Lloris",
+     "Eric Dier",
+     "Vincent Janssen",
+     "Giovani Lo Celso"
+    ]
+   },
+   "title": "Cộng đồng Tottenham",
+   "summary": "Cộng đồng xoay quanh CLB Tottenham Hotspur, với hạt nhân gồm 7 người có độ gắn kết 27. Những người trung tâm bao gồm Christian Eriksen, Fraser Forster, Sergio Reguilón, Emmanuel Adebayor, Pierre-Emile Højbjerg và Gareth Bale. HLV mà nhiều thành viên từng chơi dưới quyền bao gồm Harry Redknapp, Mauricio Pochettino, José Mourinho, Ange Postecoglou và André Villas-Boas."
+  },
+  {
+   "id": "C7",
+   "size": 157,
+   "main_clubs": [
+    [
+     "Arsenal",
+     102
+    ],
+    [
+     "West Ham United",
+     35
+    ],
+    [
+     "Chelsea",
+     8
+    ],
+    [
+     "Crystal Palace",
+     5
+    ],
+    [
+     "FC Barcelona",
+     5
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Arsène Wenger",
+     73
+    ],
+    [
+     "Mikel Arteta",
+     43
+    ],
+    [
+     "Unai Emery",
+     39
+    ],
+    [
+     "David Moyes",
+     34
+    ],
+    [
+     "Slaven Bilić",
+     21
+    ]
+   ],
+   "central_people": [
+    "Danny Welbeck",
+    "Alexis Sánchez",
+    "Pierre-Emerick Aubameyang",
+    "Wojciech Szczęsny",
+    "Emiliano Martínez",
+    "Calum Chambers"
+   ],
+   "nucleus": {
+    "k": 39,
+    "size": 40,
+    "members": [
+     "Carl Jenkinson",
+     "Reiss Nelson",
+     "Ainsley Maitland-Niles",
+     "Héctor Bellerín",
+     "Charlie Patino",
+     "Emiliano Martínez"
+    ]
+   },
+   "title": "Cộng đồng Arsenal",
+   "summary": "Cộng đồng này xoay quanh CLB Arsenal, với hạt nhân gồm 40 thành viên có độ gắn kết k=39. Những người trung tâm là Danny Welbeck, Alexis Sánchez, Pierre-Emerick Aubameyang và Wojciech Szczęsny. HLV mà nhiều thành viên từng chơi dưới quyền là Arsène Wenger với 73 người."
+  },
+  {
+   "id": "C8",
+   "size": 122,
+   "main_clubs": [
+    [
+     "Liverpool",
+     85
+    ],
+    [
+     "Bayer Leverkusen",
+     11
+    ],
+    [
+     "Brentford",
+     11
+    ],
+    [
+     "Bayern Munich",
+     8
+    ],
+    [
+     "Chelsea",
+     6
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Jürgen Klopp",
+     69
+    ],
+    [
+     "Brendan Rodgers",
+     40
+    ],
+    [
+     "Arne Slot",
+     31
+    ],
+    [
+     "Giovanni van Bronckhorst",
+     25
+    ],
+    [
+     "Andoni Iraola",
+     19
+    ]
+   ],
+   "central_people": [
+    "James Milner",
+    "Philippe Coutinho",
+    "Dominic Solanke",
+    "Mohamed Salah",
+    "Steven Caulker",
+    "Jordan Henderson"
+   ],
+   "nucleus": {
+    "k": 31,
+    "size": 32,
+    "members": [
+     "Jordan Henderson",
+     "Mohamed Salah",
+     "Andy Robertson",
+     "Divock Origi",
+     "Trent Alexander-Arnold",
+     "Alisson Becker"
+    ]
+   },
+   "title": "Cộng đồng Liverpool",
+   "summary": "Cộng đồng này xoay quanh CLB Liverpool, với hạt nhân gồm Jordan Henderson, Mohamed Salah, Andy Robertson, Divock Origi, Trent Alexander-Arnold và Alisson Becker, có độ gắn kết 31. Những người trung tâm bao gồm James Milner, Philippe Coutinho, Dominic Solanke và Steven Caulker. HLV Jürgen Klopp là người mà nhiều thành viên từng chơi dưới quyền."
+  },
+  {
+   "id": "C9",
+   "size": 106,
+   "main_clubs": [
+    [
+     "Manchester City",
+     86
+    ],
+    [
+     "Arsenal",
+     7
+    ],
+    [
+     "Aston Villa",
+     7
+    ],
+    [
+     "Chelsea",
+     7
+    ],
+    [
+     "FC Barcelona",
+     7
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Pep Guardiola",
+     77
+    ],
+    [
+     "Manuel Pellegrini",
+     46
+    ],
+    [
+     "Roberto Mancini",
+     32
+    ],
+    [
+     "Enzo Maresca",
+     18
+    ],
+    [
+     "Mark Hughes",
+     16
+    ]
+   ],
+   "central_people": [
+    "Raheem Sterling",
+    "Joe Hart",
+    "Nathan Aké",
+    "Kyle Walker",
+    "Pedro Porro",
+    "Oleksandr Zinchenko"
+   ],
+   "nucleus": {
+    "k": 33,
+    "size": 42,
+    "members": [
+     "Kelechi Iheanacho",
+     "Fernandinho",
+     "John Stones",
+     "Sergio Agüero",
+     "İlkay Gündoğan",
+     "Kevin De Bruyne"
+    ]
+   },
+   "title": "Cộng đồng Manchester City",
+   "summary": "Cộng đồng này xoay quanh CLB Manchester City, với hạt nhân gồm 6 thành viên có độ gắn kết cao (k=33). Những người trung tâm trong cộng đồng bao gồm Raheem Sterling, Joe Hart, Nathan Aké, Kyle Walker, Pedro Porro và Oleksandr Zinchenko. Nhiều thành viên từng chơi dưới quyền HLV Pep Guardiola, Manuel Pellegrini và Roberto Mancini."
+  },
+  {
+   "id": "C10",
+   "size": 73,
+   "main_clubs": [
+    [
+     "FC Barcelona",
+     48
+    ],
+    [
+     "Paris Saint-Germain",
+     5
+    ],
+    [
+     "Arsenal",
+     4
+    ],
+    [
+     "Everton",
+     4
+    ],
+    [
+     "Wolverhampton Wanderers",
+     3
+    ]
+   ],
+   "coaches_played_under": [
+    [
+     "Ernesto Valverde",
+     32
+    ],
+    [
+     "José Mourinho",
+     32
+    ],
+    [
+     "Luis Enrique",
+     30
+    ],
+    [
+     "Xavi Hernández",
+     25
+    ],
+    [
+     "Pep Guardiola",
+     23
+    ]
+   ],
+   "central_people": [
+    "Clément Lenglet",
+    "Denís Suárez",
+    "Adama Traoré",
+    "Neto",
+    "Thomas Vermaelen",
+    "Daniel Alves"
+   ],
+   "nucleus": {
+    "k": 25,
+    "size": 26,
+    "members": [
+     "Sergio Busquets",
+     "Sergi Roberto",
+     "Jordi Alba",
+     "Gerard Piqué",
+     "Marc-André ter Stegen",
+     "Lionel Messi"
+    ]
+   },
+   "title": "Cộng đồng Barcelona",
+   "summary": "Cộng đồng này xoay quanh CLB FC Barcelona, với hạt nhân gồm 6 thành viên có độ gắn kết cao (k=25). Các thành viên trung tâm bao gồm Sergio Busquets, Sergi Roberto, Jordi Alba, Gerard Piqué, Marc-André ter Stegen và Lionel Messi. Nhiều thành viên từng chơi dưới quyền HLV Ernesto Valverde, José Mourinho, Luis Enrique và Xavi Hernández."
+  }
+ ]
+}

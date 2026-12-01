@@ -59,7 +59,7 @@ def render(selection, packets):
     if not packets:
         return 'Không tìm thấy dữ liệu phù hợp trong đồ thị; điều này không chứng minh sự việc chưa từng xảy ra.'
     by_id = {p['row_id']: p for p in packets}
-    lines = ['Theo dữ liệu trong đồ thị (tối đa 10 kết quả):']
+    lines = ['Theo dữ liệu trong đồ thị:']
     for item in selection['items']:
         p = by_id[item['row_id']]
         data = p['data']

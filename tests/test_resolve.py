@@ -237,6 +237,22 @@ def test_edge_is_filtered_only_with_one_evidence_and_no_wikidata_club():
     assert not flagged(edge("CRITICIZES", "p", "BAR"), teams)  # not a membership claim
 
 
+def test_strict_mode_drops_contradicted_edges_whatever_the_evidence():
+    from player_graph.resolve import strict_drop, wikidata_status
+    teams = {"p": {"teams": {"Q1"}}}
+    edge = lambda rel, s, o, n=1: {"relation_type": rel, "subject_id": s, "object_id": o, "evidence_count": n}
+    assert strict_drop(edge("PLAYS_FOR", "p", "Q2", 5), teams) == "wikidata_contradicted"
+    assert strict_drop(edge("PLAYS_FOR", "p", "Q1", 1), teams) is None
+    assert strict_drop(edge("PLAYS_FOR", "unknown", "Q2"), teams) is None
+    assert strict_drop(edge("CRITICIZES", "p", "q"), teams) == "weak_single_evidence"
+    assert strict_drop(edge("CRITICIZES", "p", "q", 2), teams) is None
+    assert wikidata_status(edge("PLAYS_FOR", "p", "Q1"), teams) == "confirmed"
+    assert wikidata_status(edge("REPRESENTS", "p", "q"), teams) is None
+    # a club without a Wikidata identifier cannot contradict anything: kept with two sentences, as before
+    assert strict_drop(edge("PLAYS_FOR", "p", "club_local", 2), teams) is None
+    assert strict_drop(edge("PLAYS_FOR", "p", "club_local", 1), teams) == "unconfirmed_single_evidence"
+
+
 def test_match_members_uses_whole_words_then_close_spelling():
     from player_graph.resolve import match_members
     row = lambda q, label, alts="": {"p": {"value": f"http://www.wikidata.org/entity/{q}"}, "pLabel": {"value": label}, "alts": {"value": alts}}

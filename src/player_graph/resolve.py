@@ -629,16 +629,42 @@ PERSON_CLUB_ENDS = {"PLAYS_FOR": ("subject_id", "object_id"), "TRANSFERRED_TO": 
                     "RESIGNED_FROM": ("subject_id", "object_id"), "DISMISSED_MANAGER": ("object_id", "subject_id")}
 
 
+def wikidata_status(relation, teams):
+    """Compare a person-club edge with the person's Wikidata career (P54/P6087): 'confirmed', 'contradicted', or
+    'unlinked_club' when the club has no Wikidata identifier and so cannot be compared; None when not applicable."""
+    ends = PERSON_CLUB_ENDS.get(relation["relation_type"])
+    if not ends or relation[ends[0]] not in teams:
+        return None
+    club = relation[ends[1]]
+    if club in teams[relation[ends[0]]].get("teams", set()):
+        return "confirmed"
+    return "contradicted" if club.startswith("Q") else "unlinked_club"
+
+
 def unconfirmed_single_evidence(relation, teams):
     """One sentence, and Wikidata lists no such club for the person: the typical wrong edge of the fine-tuned student,
     which links a person to any club in the sentence (hand review of 150 edges, 05/11)."""
-    ends = PERSON_CLUB_ENDS.get(relation["relation_type"])
-    if not ends or relation["evidence_count"] != 1 or relation[ends[0]] not in teams:
-        return False
-    return relation[ends[1]] not in teams[relation[ends[0]]].get("teams", set())
+    return relation["evidence_count"] == 1 and wikidata_status(relation, teams) in ("contradicted", "unlinked_club")
 
 
-def build(run_name, llm_run=None, offline=False, confirm_clubs=False):
+# Strict mode, from the LLM-judge sample of 400 edges (26/11): person-club edges that Wikidata contradicts are 56%
+# correct even with several sentences (the opponent's club repeated across match reports), and single-sentence
+# CRITICIZES/CONFLICTS_WITH edges 46%; Wikidata-confirmed edges with two or more sentences are 99% correct.
+WEAK_SINGLE = {"CRITICIZES", "CONFLICTS_WITH"}
+
+
+def strict_drop(relation, teams):
+    status = wikidata_status(relation, teams)
+    if status == "contradicted":
+        return "wikidata_contradicted"
+    if status == "unlinked_club" and relation["evidence_count"] == 1:
+        return "unconfirmed_single_evidence"
+    if relation["relation_type"] in WEAK_SINGLE and relation["evidence_count"] == 1:
+        return "weak_single_evidence"
+    return None
+
+
+def build(run_name, llm_run=None, offline=False, confirm_clubs=False, strict=False):
     llm_run = llm_run or run_name
     folder = DATA / "llm" / llm_run
     # Older runs may contain verbatim repeats of one relation; they must not inflate evidence counts.
@@ -746,19 +772,34 @@ def build(run_name, llm_run=None, offline=False, confirm_clubs=False):
     for a in eligible:
         if a["subject_id"] in linked or a["object_id"] in linked:
             grouped[(a["subject_id"], a["relation_type"], a["object_id"])].append(a)
-    relations = [{"relation_id": stable_id("relation", f"{s}|{t}|{o}"), "subject_id": s, "relation_type": t, "object_id": o,
-                  "assertion_ids": sorted(x["assertion_id"] for x in rows), "article_ids": sorted({x["article_id"] for x in rows}),
-                  "evidence_count": len(rows), "languages": sorted({x["language"] for x in rows}),
-                  "name_check_not_found": sum(x["name_check"] == "not_found" for x in rows),
-                  "first_publication": min(x["published_at"] for x in rows), "last_publication": max(x["published_at"] for x in rows),
-                  "counting_mode": "unique_pair_and_type", "review_status": "pending"}
-                 for (s, t, o), rows in sorted(grouped.items())]
-    filtered = []
-    if confirm_clubs:
+    def relation(s, t, o, rows):
+        return {"relation_id": stable_id("relation", f"{s}|{t}|{o}"), "subject_id": s, "relation_type": t, "object_id": o,
+                "assertion_ids": sorted(x["assertion_id"] for x in rows), "article_ids": sorted({x["article_id"] for x in rows}),
+                "evidence_count": len(rows), "languages": sorted({x["language"] for x in rows}),
+                "name_check_not_found": sum(x["name_check"] == "not_found" for x in rows),
+                "first_publication": min(x["published_at"] for x in rows), "last_publication": max(x["published_at"] for x in rows),
+                "counting_mode": "unique_pair_and_type", "review_status": "pending"}
+
+    relations = [relation(s, t, o, rows) for (s, t, o), rows in sorted(grouped.items())]
+    filtered, added = [], []
+    if confirm_clubs or strict:
         teams = wd.claims(sorted(i for i, e in entities.items() if e["entity_type"] == "Person" and e["qid"]))
-        filtered = [r for r in relations if unconfirmed_single_evidence(r, teams)]
+        if strict:
+            filtered = [{**r, "filter_reason": why} for r in relations if (why := strict_drop(r, teams))]
+        else:
+            filtered = [r for r in relations if unconfirmed_single_evidence(r, teams)]
         removed = {r["relation_id"] for r in filtered}
         relations = [r for r in relations if r["relation_id"] not in removed]
+    if strict:
+        # Outside the Premier League scope, keep person-club edges that Wikidata confirms.
+        outside = defaultdict(list)
+        for a in eligible:
+            key = (a["subject_id"], a["relation_type"], a["object_id"])
+            if key not in grouped:
+                outside[key].append(a)
+        added = [r for r in (relation(s, t, o, rows) for (s, t, o), rows in sorted(outside.items()))
+                 if wikidata_status(r, teams) == "confirmed"]
+        relations = sorted(relations + added, key=lambda r: (r["subject_id"], r["relation_type"], r["object_id"]))
     in_graph = {r[k] for r in relations for k in ("subject_id", "object_id")}
     for eid, e in entities.items():
         e["aliases"] = sorted(e["aliases"])
@@ -788,6 +829,8 @@ def build(run_name, llm_run=None, offline=False, confirm_clubs=False):
                "edges_dropped_unverified_person": dropped_unverified, "unverified_people": len(unverified),
                "confirm_clubs": confirm_clubs, "edges_filtered_unconfirmed_single_evidence": len(filtered),
                "edges_filtered_by_type": dict(Counter(r["relation_type"] for r in filtered)),
+               "strict": strict, "edges_filtered_by_reason": dict(Counter(r.get("filter_reason", "unconfirmed_single_evidence") for r in filtered)),
+               "edges_added_wikidata_confirmed_outside_scope": len(added),
                "name_check": dict(Counter(a["name_check"] for a in eligible)),
                "edges_with_all_evidence_name_flagged": sum(1 for r in relations if r["name_check_not_found"] == r["evidence_count"]),
                "edges_with_multiple_evidence": sum(1 for r in relations if r["evidence_count"] > 1),

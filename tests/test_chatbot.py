@@ -451,3 +451,23 @@ def test_pipeline_tool_answers_state_the_computed_numbers():
     assert '2 bước' in path and '**A** → **B** → **C**' in path
     assert '42-core' in _tool_answer('network_core', {}, [{'name': 'A', 'count': 42}])
     assert 'Không tìm thấy' in _tool_answer('path_between', {}, [])
+
+
+def test_global_questions_route_to_community_summaries():
+    from player_graph.chatbot import communities
+    from player_graph.chatbot.pipeline import route
+    assert route('Mạng đồng đội chia thành những cộng đồng nào?', {}) == 'global'
+    assert route('Mạng đồng đội chia thành những nhóm nào?', {'club': 'Arsenal'}) == 'global'
+    assert route('Harry Kane thuộc nhóm nào?', {'person': 'Harry Kane'}) == 'analytics'
+    sheets = [{'id': 'C1', 'main_clubs': [['Arsenal', 9]], 'central_people': ['Aaron Ramsey'], 'nucleus': {'members': []}},
+              {'id': 'C2', 'main_clubs': [['Chelsea', 9]], 'central_people': ['Ben Chilwell'], 'nucleus': {'members': []}}]
+    assert [s['id'] for s in communities.relevant('Cộng đồng nào xoay quanh Chelsea?', sheets)] == ['C2']
+    assert [s['id'] for s in communities.relevant('Mạng chia thành những cụm nào?', sheets)] == ['C1', 'C2']
+
+
+def test_compound_question_is_split_into_one_question_per_count():
+    from player_graph.chatbot.pipeline import split_compound
+    assert split_compound('kể tên 15 cầu thủ và 5 huấn luyện viên của Liverpool') == [
+        'kể tên 15 cầu thủ của Liverpool', 'kể tên 5 huấn luyện viên của Liverpool']
+    assert split_compound('Liệt kê 10 cầu thủ của Arsenal') is None
+    assert split_compound('15 cầu thủ của Arsenal và 5 HLV của Chelsea') is None

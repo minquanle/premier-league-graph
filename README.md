@@ -101,7 +101,22 @@ Sao chép `.env.example` thành `.env`, điền endpoint tương thích OpenAI c
 2. Mở http://localhost:7474/browser/, đăng nhập `bolt://localhost:7687` bằng tài khoản trong `.env`.
 3. Chạy các truy vấn trong `queries/main.cypher`, bắt đầu bằng `CALL db.schema.visualization()`. Luôn giữ `LIMIT`: cơ sở dữ liệu có 51.962 nút, phần lớn là câu bằng chứng và bài báo.
 
-## Ứng dụng: chân dung node và hỏi đáp đa bước
+## Giao diện web (hỏi đáp là trung tâm)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[web]"
+.\.venv\Scripts\python.exe app/web/server.py
+```
+
+Mở http://127.0.0.1:8600. Giao diện gồm FastAPI ([app/web/server.py](app/web/server.py)) và HTML/CSS/JS thuần trong [app/web/static/](app/web/static/), không cần build. API gọi thẳng các module của `player_graph.chatbot`; giao diện không tự sinh hay sửa câu trả lời.
+
+- **Hỏi đáp:** khung hội thoại bên trái, khung đồ thị bên phải. Trước khi gọi mô hình, trang hiện ngay thực thể nhận diện được và hướng xử lý. Mỗi câu trả lời kèm danh sách kết quả với nguồn, đồ thị con và mục "Cách tìm ra câu trả lời" (kế hoạch, số thực thể sau mỗi bước, kiểm tra tự động, Cypher).
+- **Chân dung:** bấm vào bất kỳ tên nào, hoặc `Ctrl K` để tìm. Gồm chỉ số mạng, đồ thị quanh nút, hạt nhân cộng đồng và quan hệ trích từ báo.
+- **Toàn cảnh:** số liệu mạng, thế giới nhỏ, cộng đồng, lõi k và nhân vật trung tâm.
+
+Trang tự tìm endpoint Qwen3-4B trên Kaggle (qua ntfy) và tự kết nối khi phiên bật. Giao diện theo chế độ sáng/tối của hệ điều hành. Bảng màu bốn loại nút đã kiểm định khả năng phân biệt cho người mù màu, và loại nút còn được phân biệt bằng hình dạng.
+
+## Ứng dụng Streamlit: chân dung node và hỏi đáp đa bước
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[app]"

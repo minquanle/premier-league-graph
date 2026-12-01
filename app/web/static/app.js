@@ -1,0 +1,587 @@
+// Premier League Graph: chat-first interface. Plain DOM, no build step.
+
+// ------------------------------------------------------------------ helpers
+const $ = (sel, root = document) => root.querySelector(sel);
+const vi = new Intl.NumberFormat('vi-VN');
+const int = n => (n == null ? '—' : vi.format(n));
+const dec = (n, d = 3) => (n == null ? '—' : new Intl.NumberFormat('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n));
+const fold = s => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase();
+const KIND_VI = { Club: 'CLB', Player: 'Cầu thủ', Coach: 'HLV', Agent: 'Người đại diện', Person: 'Nhân vật' };
+const KIND_PLURAL = { Club: 'CLB', Player: 'cầu thủ', Coach: 'HLV', Agent: 'người đại diện', Person: 'nhân vật' };
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
+  return el;
+}
+const years = (a, b) => { const x = (a || '').slice(0, 4), y = (b || '').slice(0, 4); return x && y && x !== y ? `${x}–${y}` : x || y || '—'; };
+const glyph = kind =>h('i', { class: `glyph ${kind || 'Person'}`, 'aria-hidden': 'true' });
+const entButton = (name, kind) => h('button', { type: 'button', class: 'ent', onclick: () => openEntity(name) }, name);
+const chip = (name, kind) => h('button', { type: 'button', class: 'chip', onclick: () => openEntity(name), title: KIND_VI[kind] }, glyph(kind), name);
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+// Minimal Markdown for answer text built by the pipeline: bold, italics, links, lists, paragraphs.
+function md(text) {
+  const inline = s => escapeHtml(s)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|\s)_([^_]+)_(?=$|[\s.,;])/g, '$1<em>$2</em>');
+  return (text || '').split(/\n{2,}/).map(block => {
+    const lines = block.split('\n');
+    if (lines.every(l => /^- /.test(l))) return '<ul>' + lines.map(l => `<li>${inline(l.slice(2))}</li>`).join('') + '</ul>';
+    if (lines.length > 1 && lines.slice(1).every(l => /^\d+\. /.test(l)))
+      return `<p>${inline(lines[0])}</p><ol>` + lines.slice(1).map(l => `<li>${inline(l.replace(/^\d+\. /, ''))}</li>`).join('') + '</ol>';
+    return `<p>${lines.map(inline).join('<br>')}</p>`;
+  }).join('');
+}
+
+async function api(path, body) {
+  try {
+    const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const data = await res.json();
+    return res.ok ? data : { ok: false, ...data };
+  } catch (error) {
+    return { ok: false, message: 'Không kết nối được máy chủ ứng dụng.' };
+  }
+}
+
+const tip = $('#tip');
+function showTip(html, x, y) {
+  tip.innerHTML = html; tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, innerWidth - r.width - 8) + 'px';
+  tip.style.top = Math.max(8, y - r.height - 10) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
+
+// ------------------------------------------------------------------ state and status
+const S = { status: null, names: null, busy: false, constellation: null, nets: [], canvasEntity: null };
+
+async function refreshStatus() {
+  const data = await api('/api/status');
+  S.status = data;
+  const graphOk = data.graph && data.graph.ok;
+  const model = (data.model && data.model.state) || 'offline';
+  const g = $('#statusGraph'), m = $('#statusModel');
+  g.dataset.state = graphOk ? 'ready' : 'offline';
+  g.title = graphOk ? `Neo4j: ${int(data.graph.nodes)} nút · graph ${data.graph.run}` : (data.graph && data.graph.message) || 'Neo4j chưa chạy';
+  m.dataset.state = model;
+  m.title = { ready: 'Qwen3-4B đã kết nối', connecting: 'Đang tìm phiên Kaggle', offline: 'Chưa có phiên Qwen3-4B trên Kaggle' }[model];
+  $('#modelNotice').hidden = model === 'ready';
+  $('#retryModel').textContent = model === 'connecting' ? 'Đang tìm…' : 'Thử kết nối lại';
+  if (graphOk) {
+    const s = data.graph;
+    $('#introEyebrow').textContent = `Mạng quan hệ bóng đá Anh · ${s.years[0]}–${s.years[1]}`;
+    $('#introLede').textContent = `Đặt câu hỏi bằng tiếng Việt. Câu trả lời được truy vấn trực tiếp từ đồ thị ${int(s.nodes)} nhân vật và ${int(s.news_edges)} quan hệ trích từ ${int(s.articles)} bài báo, kèm đường suy luận và nguồn.`;
+  }
+  if (!$('#suggestions').children.length && data.examples) {
+    $('#suggestions').append(...data.examples.map(q => h('li', {}, h('button', { type: 'button', onclick: () => submit(q) }, h('span', {}, q)))));
+  }
+  clearTimeout(S.statusTimer);
+  S.statusTimer = setTimeout(refreshStatus, model === 'ready' ? 60000 : model === 'connecting' ? 4000 : 15000);
+  return data;
+}
+$('#retryModel').addEventListener('click', async () => { await api('/api/model/connect', {}); refreshStatus(); });
+
+// ------------------------------------------------------------------ views
+function route() {
+  const view = location.hash === '#toan-canh' ? 'overview' : 'ask';
+  $('#view-ask').hidden = view !== 'ask';
+  $('#view-overview').hidden = view !== 'overview';
+  document.querySelectorAll('.tabs a').forEach(a => (a.dataset.view === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  if (view === 'overview' && !S.overviewDone) renderOverview();
+}
+addEventListener('hashchange', route);
+
+// ------------------------------------------------------------------ graph drawing (vis-network)
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+const SHAPE = { Club: 'square', Player: 'dot', Coach: 'diamond', Agent: 'triangle', Person: 'dot' };
+
+function drawGraph(container, payload, { labels = 'all', onNode = openEntity, answers = [] } = {}) {
+  if (!window.vis || !payload.nodes.length) {
+    container.append(h('div', { class: 'empty-graph' }, 'Không có cạnh nào để vẽ.'));
+    return null;
+  }
+  const surface = css('--bg'), ink = css('--ink'), ink2 = css('--ink-2'), ink3 = css('--ink-3'), faint = css('--line-2');
+  const kindColor = k => css(`--k-${(k || 'person').toLowerCase()}`) || ink3;
+  const total = payload.nodes.length;
+  // Big answer graphs (e.g. 74 nodes through teammates) name only the question's and the answer's nodes;
+  // every other node still shows its name on hover.
+  const dense = labels !== 'ranked' && total > 32;
+  const answerSet = new Set(answers);
+  const nodes = payload.nodes.map(n => {
+    const ranked = n.rank != null;
+    const isAnswer = answerSet.has(n.id);
+    const size = n.focus ? 13 : isAnswer ? 8 : ranked ? 5 + 8 * (1 - (n.rank - 1) / total) : dense ? 4.5 : 7;
+    const showLabel = n.focus || isAnswer || (labels === 'all' && !dense) || (ranked && n.rank <= 16);
+    const c = kindColor(n.kind);
+    return {
+      id: n.id, label: showLabel ? n.id : undefined, title: `${n.id} · ${KIND_VI[n.kind] || ''}`,
+      shape: SHAPE[n.kind] || 'dot', size: n.kind === 'Club' ? size * 0.85 : size,
+      color: { background: c, border: surface, highlight: { background: c, border: ink }, hover: { background: c, border: ink } },
+      borderWidth: 2, borderWidthSelected: 2,
+      font: { face: 'Be Vietnam Pro', size: n.focus ? 15 : 12, color: n.focus ? ink : ink2, strokeWidth: 4, strokeColor: surface,
+              bold: { face: 'Be Vietnam Pro', mod: '600' } },
+      labelHighlightBold: false,
+    };
+  });
+  const edges = payload.edges.map((e, i) => ({
+    id: i, from: e.from, to: e.to, title: `${e.from} — ${e.label} — ${e.to}`,
+    arrows: { to: { enabled: e.rel !== 'TEAMMATE_OF', scaleFactor: 0.42 } },
+    color: { color: e.derived ? faint : ink3, highlight: ink, hover: ink, inherit: false },
+    width: e.derived ? 1 : 1.3, smooth: false,
+  }));
+  const data = { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) };
+  const net = new vis.Network(container, data, {
+    autoResize: true,
+    layout: { randomSeed: 11 },
+    physics: {
+      solver: 'forceAtlas2Based', minVelocity: 0.75,
+      // Ranked overviews stay compact; answer and ego graphs (often star-shaped) get room for their labels.
+      forceAtlas2Based: labels === 'ranked' || dense
+        ? { gravitationalConstant: -55, centralGravity: 0.015, springLength: dense ? 70 : 85, springConstant: 0.06, avoidOverlap: 0.5 }
+        : { gravitationalConstant: -140, centralGravity: 0.01, springLength: total > 24 ? 150 : 120, springConstant: 0.05, avoidOverlap: 0.9 },
+      stabilization: { iterations: 300, fit: true },
+    },
+    interaction: { hover: true, tooltipDelay: 120, keyboard: false, zoomSpeed: 0.6, hideEdgesOnDrag: total > 60 },
+  });
+  // maxZoomLevel keeps a three-node answer from being blown up to fill the panel.
+  net.once('stabilizationIterationsDone', () => { net.setOptions({ physics: false }); net.fit({ maxZoomLevel: 1.15, animation: { duration: 500, easingFunction: 'easeOutCubic' } }); });
+  net.on('click', p => { if (p.nodes.length && onNode) onNode(p.nodes[0]); });
+  // Hovering a node keeps it and its neighbours, and fades the rest.
+  net.on('hoverNode', ({ node }) => {
+    container.style.cursor = 'pointer';
+    const keep = new Set([node, ...net.getConnectedNodes(node)]);
+    data.nodes.update(nodes.map(n => ({ id: n.id, opacity: keep.has(n.id) ? 1 : 0.16 })));
+    data.edges.update(edges.map(e => ({ id: e.id, color: { ...e.color, opacity: e.from === node || e.to === node ? 1 : 0.12 } })));
+  });
+  net.on('blurNode', () => {
+    container.style.cursor = '';
+    data.nodes.update(nodes.map(n => ({ id: n.id, opacity: 1 })));
+    data.edges.update(edges.map(e => ({ id: e.id, color: { ...e.color, opacity: 1 } })));
+  });
+  S.nets.push(net);
+  return net;
+}
+
+function legend(payload) {
+  const kinds = [...new Set(payload.nodes.map(n => n.kind))].sort((a, b) => Object.keys(KIND_VI).indexOf(a) - Object.keys(KIND_VI).indexOf(b));
+  const hasNews = payload.edges.some(e => !e.derived), hasDerived = payload.edges.some(e => e.derived);
+  return h('div', { class: 'legend' },
+    kinds.map(k => h('span', {}, glyph(k), KIND_VI[k])),
+    hasNews ? h('span', {}, h('i', { class: 'edge-key' }), 'trích từ báo') : null,
+    hasDerived ? h('span', {}, h('i', { class: 'edge-key derived' }), 'suy diễn (Wikidata)') : null);
+}
+
+// ------------------------------------------------------------------ canvas (right panel)
+function setCanvas(title, content, { back = false } = {}) {
+  S.nets.forEach(n => n.destroy());
+  S.nets = [];
+  $('#canvasTitle').textContent = title;
+  $('#canvasBack').hidden = !back;
+  const body = $('#canvasBody');
+  body.replaceChildren(content);
+  body.scrollTop = 0;
+}
+function openCanvas() { $('#view-ask').dataset.canvas = 'open'; }
+$('#canvasClose').addEventListener('click', () => { $('#view-ask').dataset.canvas = 'closed'; });
+$('#canvasOpen').addEventListener('click', openCanvas);
+$('#canvasBack').addEventListener('click', () => showConstellation());
+
+async function showConstellation() {
+  S.canvasEntity = null;
+  const stage = h('div', { class: 'stage fade' });
+  setCanvas('Mạng đồng đội', stage);
+  stage.append(h('div', { class: 'loading' }, 'Đang dựng mạng đồng đội…'));
+  S.constellation = S.constellation || await api('/api/constellation');
+  const c = S.constellation;
+  if (!c.nodes) { stage.replaceChildren(h('div', { class: 'empty-graph' }, c.message || 'Chưa tải được mạng.')); return; }
+  const graph = h('div', { class: 'stage-graph' });
+  stage.replaceChildren(
+    h('div', { class: 'stage-head' },
+      h('h3', {}, 'Những người trung tâm nhất'),
+      h('p', {}, `${c.size} người có PageRank cao nhất trong mạng đồng đội ${int(c.people)} người, mỗi người nối với 3 đồng đội trung tâm nhất của họ. Bấm vào một người để xem chân dung.`)),
+    graph, legend(c));
+  await document.fonts.ready;
+  drawGraph(graph, c, { labels: 'ranked' });
+}
+
+function showAnswerGraph(turn) {
+  const g = turn.graph;
+  S.canvasEntity = null;
+  const graph = h('div', { class: 'stage-graph' });
+  const news = g.edges.filter(e => !e.derived).length;
+  setCanvas('Đồ thị con của câu trả lời', h('div', { class: 'stage fade' },
+    h('div', { class: 'stage-head' }, h('h3', {}, turn.question),
+      h('p', {}, `${int(g.nodes.length)} nút · ${int(g.edges.length)} cạnh` + (news && news < g.edges.length ? ` (${int(news)} trích từ báo)` : '') + '. Di chuột lên một nút để làm nổi bật các mối nối của nó.')),
+    graph, legend(g)), { back: true });
+  const answers = (turn.packets || turn.rows || []).map(p => (p.data || p).name).filter(Boolean);
+  drawGraph(graph, g, { answers });
+  openCanvas();
+}
+
+async function openEntity(name) {
+  if (location.hash === '#toan-canh') location.hash = '#hoi-dap';
+  openCanvas();
+  if (S.canvasEntity === name) return;
+  S.canvasEntity = name;
+  setCanvas(name, h('div', { class: 'loading' }, 'Đang tải chân dung…'), { back: true });
+  const d = await api('/api/entity?name=' + encodeURIComponent(name));
+  if (S.canvasEntity !== name) return;
+  if (!d.ok) { setCanvas(name, h('div', { class: 'empty-graph' }, d.message || 'Không tải được.'), { back: true }); return; }
+  const p = d.position, dv = d.derived || {};
+  const tile = (label, value, sub, hi) => h('div', { class: 'tile' }, h('dt', {}, label), h('dd', {}, value, sub ? h('small', { class: hi ? 'hi' : '' }, sub) : null));
+  let tiles;
+  if (d.is_club) {
+    tiles = [tile('Người từng thi đấu', int(dv.players)), tile('Quan hệ trích từ báo', int(d.relations.length)),
+      tile('Chuyển nhượng đi', int(dv.flow_out), 'CLB đích'), tile('Chuyển nhượng đến', int(dv.flow_in), 'CLB nguồn'),
+      tile('Lượt nhắc trong báo', int(d.relations.reduce((s, r) => s + (r.evidence || 0), 0)))];
+  } else if (p) {
+    const n = int(p.people_in_network);
+    tiles = [tile('Đồng đội', int(p.degree), `hạng ${int(p.degree_rank)}/${n}`), tile('PageRank', dec(p.pagerank, 5), `hạng ${int(p.pagerank_rank)}/${n}`),
+      tile('Chỉ số lõi k', int(p.core), p.in_main_core ? 'thuộc lõi chính' : `k lớn nhất ${p.k_max}`, p.in_main_core),
+      tile('Cộng đồng', p.community ? `#${p.community.index}` : '—', p.community ? `${int(p.community.size)} người` : null),
+      tile('HLV từng dẫn dắt', int(dv.coaches), `học trò ${int(dv.players_coached)}`)];
+  } else {
+    tiles = [tile('Quan hệ trích từ báo', int(d.relations.length)), tile('HLV từng dẫn dắt', int(dv.coaches)), tile('Học trò', int(dv.players_coached))];
+  }
+  const graph = h('div', { class: 'p-graph' });
+  const relRows = d.relations.map(r => h('li', {},
+    h('span', { class: 'rel' }, r.outgoing ? r.label : `${r.label} (bị)`),
+    h('span', { class: 'other' }, glyph(r.other_kind), entButton(r.other, r.other_kind)),
+    h('span', { class: 'when', title: `${r.evidence} lần được báo nhắc` },
+      years(r.first_seen, r.last_seen) + ` · ${int(r.evidence ?? 0)} lượt`)));
+  const nucleus = p && p.community ? p.community.nucleus : null;
+  const portrait = h('div', { class: 'portrait fade' },
+    h('div', { class: 'kind-line' }, glyph(d.kind), d.roles && d.roles.length ? d.roles.map(r => KIND_VI[r]).join(' · ') : KIND_VI[d.kind]),
+    h('h2', {}, d.name),
+    h('p', { class: 'p-meta' },
+      d.qid ? h('a', { href: `https://www.wikidata.org/wiki/${d.qid}`, target: '_blank', rel: 'noopener' }, `Wikidata ${d.qid}`) : 'Chưa có mã Wikidata',
+      d.aliases.length ? ` · Tên khác: ${d.aliases.join(', ')}` : ''),
+    h('dl', { class: 'tiles' }, tiles),
+    !d.is_club && !p ? h('p', { class: 'note' }, 'Nhân vật này không nằm trong mạng đồng đội (Wikidata thiếu mốc thời gian sự nghiệp).') : null,
+    graph, legend(d.graph),
+    nucleus ? h('section', { class: 'p-section' }, h('h4', {}, 'Hạt nhân cộng đồng'),
+      h('p', {}, `Lõi k = ${nucleus.k} bên trong cộng đồng #${p.community.index}, gồm ${int(nucleus.size)} người. Tiêu biểu:`),
+      h('div', { class: 'people', style: 'margin-top:10px' }, nucleus.members.map(m => chip(m, 'Player')))) : null,
+    h('section', { class: 'p-section' }, h('h4', {}, `Quan hệ trích từ báo chí · ${int(d.relations.length)}`),
+      d.relations.length ? h('ul', { class: 'rel-list' }, relRows) : h('p', {}, 'Chưa có quan hệ nào được trích từ báo.')),
+    h('section', { class: 'p-section' }, h('h4', {}, 'Bằng chứng mới nhất'),
+      d.evidence.length ? h('ul', { class: 'rel-list' }, d.evidence.map(e => h('li', {},
+        h('span', { class: 'rel' }, e.label), h('span', {}, h('strong', {}, e.other), h('span', { class: 'quote' }, `“${e.quote}”`)),
+        h('a', { class: 'when', href: e.url, target: '_blank', rel: 'noopener' }, (e.published || '').slice(0, 10) + ' ↗'))))
+        : h('p', {}, 'Dữ liệu đang nạp không kèm câu trích dẫn từ báo (bộ dữ liệu công bố chỉ giữ link bài).')));
+  setCanvas(d.is_club ? 'Chân dung CLB' : 'Chân dung nhân vật', portrait, { back: true });
+  await document.fonts.ready;
+  drawGraph(graph, d.graph, { onNode: n => n !== d.name && openEntity(n) });
+}
+
+// ------------------------------------------------------------------ asking
+const input = $('#question');
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; $('#send').disabled = S.busy || !input.value.trim(); }
+input.addEventListener('input', autosize);
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+});
+$('#composer').addEventListener('submit', e => { e.preventDefault(); submit(input.value); });
+
+const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước' };
+const CHECKS = [['V1', 'Dùng đủ thực thể'], ['V2', 'Vai trò khớp'], ['V3', 'Có quan hệ được hỏi'], ['V5', 'Đúng loại đáp án'], ['V4', 'Có kết quả']];
+
+async function submit(raw) {
+  const question = (raw || '').trim();
+  if (!question || S.busy) return;
+  S.busy = true;
+  input.value = ''; autosize();
+  $('#intro').hidden = true;
+  const turn = { question };
+  const meta = h('div', { class: 'meta' });
+  const body = h('div', {});
+  const el = h('article', { class: 'turn' }, h('h2', { class: 'q' }, question), meta, body);
+  $('#turns').append(el);
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  const pending = h('div', {}, h('div', { class: 'progress' }), h('p', { class: 'pending-text' }, 'Đang nhận diện thực thể…'));
+  body.append(pending);
+  const linked = await api('/api/link', { question });
+  if (!linked.ok) {
+    body.replaceChildren(errorBox(linked.stage === 'linking' ? 'Chưa nhận diện được tên' : 'Không xử lý được câu hỏi', linked.message), ...notes(linked.notes));
+    return done();
+  }
+  meta.append(...(linked.entities.length ? linked.entities.map(e => chip(e.name, e.kind)) : [h('span', {}, 'Câu hỏi về toàn mạng')]),
+    h('i', { class: 'sep' }), h('span', {}, ROUTE_VI[linked.route]));
+  if (!S.status || S.status.model.state !== 'ready') {
+    body.replaceChildren(errorBox('Mô hình chưa kết nối', 'Các thực thể đã được nhận diện ở trên; bước lập kế hoạch và trả lời cần phiên Qwen3-4B trên Kaggle. Trong lúc chờ, bấm vào tên để xem chân dung.'), ...notes(linked.notes));
+    return done();
+  }
+  const timer = h('span', { class: 'timer' }, '0,0 giây');
+  pending.lastChild.replaceChildren(linked.route === 'analytics' ? 'Đang chọn công cụ phân tích và tính toán… ' : 'Mô hình đang lập kế hoạch truy vấn trên đồ thị… ', timer);
+  const t0 = performance.now();
+  const tick = setInterval(() => { timer.textContent = dec((performance.now() - t0) / 1000, 1) + ' giây'; }, 100);
+  const res = await api('/api/ask', { question, params: linked.params });
+  clearInterval(tick);
+  Object.assign(turn, res);
+  if (!res.ok) {
+    body.replaceChildren(errorBox(res.stage === 'model' ? 'Mô hình không phản hồi' : 'Chưa trả lời được', res.message), ...notes(res.notes));
+    if (res.stage === 'model') refreshStatus();
+    return done();
+  }
+  meta.append(h('i', { class: 'sep' }), h('span', { class: 'timer' }, `${dec(res.seconds, 1)} giây`));
+  body.replaceChildren(renderAnswer(turn), ...notes(res.notes), renderActions(turn));
+  if (turn.graph && turn.graph.edges.length) showAnswerGraph(turn);
+  done();
+
+  function done() { S.busy = false; autosize(); }
+}
+
+const errorBox = (title, message) => h('div', { class: 'error' }, h('strong', {}, title + '. '), message || '');
+const notes = list => (list || []).map(n => h('p', { class: 'note' }, n));
+
+function renderAnswer(r) {
+  const box = h('div', { class: 'answer' });
+  if (r.tool) return renderTool(r, box);
+  const packets = r.packets || [];
+  const isCount = packets.length === 1 && packets[0].data && packets[0].data.count != null && !packets[0].data.name;
+  if (isCount) {
+    box.append(h('div', { class: 'big-count' }, h('b', {}, int(packets[0].data.count)), h('span', {}, 'kết quả khớp trong đồ thị')));
+    return box;
+  }
+  if (!packets.length) {
+    box.append(h('p', { class: 'lead' }, 'Không tìm thấy dữ liệu phù hợp trong đồ thị. Điều này không chứng minh sự việc chưa từng xảy ra.'));
+    return box;
+  }
+  const kinds = r.graph ? Object.fromEntries(r.graph.nodes.map(n => [n.id, n.kind])) : {};
+  const shown = packets.length, total = r.total && r.total > shown ? r.total : shown;
+  box.append(h('p', { class: 'lead' }, total > shown ? `${int(total)} kết quả, hiển thị ${shown} đầu tiên theo thứ tự tên.` : `${int(shown)} kết quả.`));
+  box.append(h('ol', { class: 'results' }, packets.map((p, i) => {
+    const d = p.data || {};
+    const sources = (p.sources || []).map(s => s.url
+      ? h('span', {}, h('a', { href: s.url, target: '_blank', rel: 'noopener' }, 'Bài báo nguồn ↗'), s.quote ? h('span', { class: 'quote' }, `“${s.quote}”`) : null)
+      : s.kind === 'derived' ? h('span', {}, 'Suy ra từ Wikidata qua đồng đội ', s.witnesses.map((w, j) => [j ? ', ' : '', entButton(w.teammate)]))
+      : null);
+    return h('li', {},
+      h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
+      h('span', { class: 'name' }, glyph(kinds[d.name]), d.name ? entButton(d.name) : 'Số lượng'),
+      h('span', { class: 'value' }, d.count != null ? int(d.count) : d.score != null ? dec(d.score, 5) : ''),
+      sources.length ? h('span', { class: 'src' }, sources) : null);
+  })));
+  if (r.packets.some(p => p.provenance_kind && p.provenance_kind !== 'direct'))
+    box.append(h('p', { class: 'more' }, 'Kết quả được suy ra qua nhiều bước trên đồ thị; đường đi được vẽ ở khung đồ thị.'));
+  return box;
+}
+
+function renderTool(r, box) {
+  const rows = r.rows || [];
+  const kinds = r.graph ? Object.fromEntries(r.graph.nodes.map(n => [n.id, n.kind])) : {};
+  const list = (valueOf) => h('ol', { class: 'results' }, rows.map((row, i) => h('li', {},
+    h('span', { class: 'idx' }, String(i + 1).padStart(2, '0')),
+    h('span', { class: 'name' }, glyph(kinds[row.name] || (r.tool === 'top_clubs' ? 'Club' : 'Player')), entButton(row.name)),
+    h('span', { class: 'value' }, valueOf(row)))));
+  if (!rows.length) { box.append(h('p', { class: 'lead' }, r.answer)); return box; }
+  switch (r.tool) {
+    case 'path_between':
+      box.append(h('p', { class: 'lead' }, `Chuỗi đồng đội ngắn nhất: ${rows.length - 1} bước.`),
+        h('div', { class: 'people', style: 'align-items:center;gap:8px' }, rows.map((row, i) => [i ? h('span', { style: 'color:var(--ink-3)' }, '→') : null, chip(row.name, kinds[row.name] || 'Player')])),
+        h('p', { class: 'more' }, 'Mỗi mũi tên là một cặp từng thi đấu cùng CLB trong cùng giai đoạn, suy ra từ mốc sự nghiệp trên Wikidata.'));
+      break;
+    case 'count_players':
+      box.append(h('div', { class: 'big-count' }, h('b', {}, int(rows[0].count)), h('span', {}, `người từng thi đấu cho ${r.args.club} được ghi nhận trong đồ thị`)));
+      break;
+    case 'pagerank_teammates':
+      box.append(h('p', { class: 'lead' }, 'Xếp hạng PageRank trên mạng đồng đội (α = 0,85).'), list(row => dec(row.score, 5)));
+      break;
+    case 'top_clubs':
+      box.append(h('p', { class: 'lead' }, 'CLB có nhiều người từng thi đấu nhất trong đồ thị.'), list(row => `${int(row.count)} người`));
+      break;
+    case 'network_core':
+      box.append(h('p', { class: 'lead' }, `Lõi trong cùng của mạng đồng đội là ${rows[0].count}-core: mỗi người trong đó có ít nhất ${rows[0].count} đồng đội cũng thuộc lõi. Tiêu biểu theo số đồng đội:`),
+        h('div', { class: 'people', style: 'margin-top:12px' }, rows.map(row => chip(row.name, kinds[row.name] || 'Player'))));
+      break;
+    case 'community_nucleus':
+      box.append(h('p', { class: 'lead' }, `${r.args.person} thuộc một cộng đồng Leiden. Hạt nhân của cộng đồng (lõi k bên trong nhóm):`), list(row => `${int(row.count)} đồng đội trong nhóm`));
+      break;
+    default:
+      box.insertAdjacentHTML('beforeend', md(r.answer));
+  }
+  return box;
+}
+
+function renderActions(r) {
+  const steps = renderSteps(r);
+  const toggle = h('button', { type: 'button', class: 'ghost', 'aria-expanded': 'false' }, 'Cách tìm ra câu trả lời');
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    toggle.setAttribute('aria-expanded', String(!open)); steps.hidden = open;
+  });
+  steps.hidden = true;
+  const graphBtn = r.graph && r.graph.edges.length ? h('button', { type: 'button', class: 'ghost', onclick: () => showAnswerGraph(r) }, 'Xem đồ thị con') : null;
+  return h('div', {}, h('div', { class: 'actions' }, toggle, graphBtn), steps);
+}
+
+function renderSteps(r) {
+  const params = r.params || {};
+  const items = [];
+  const step = (title, ...content) => items.push(h('li', { 'data-n': String(items.length + 1).padStart(2, '0') }, h('h4', {}, title), ...content));
+  step('Nhận diện thực thể', r.entities.length ? h('div', { class: 'people' }, r.entities.map(e => chip(e.name, e.kind))) : h('p', {}, 'Không có tên riêng: câu hỏi về toàn mạng.'));
+  step('Chọn hướng xử lý', h('p', {}, ROUTE_VI[r.route] + (r.tool ? `: công cụ ${r.tool}` : '') + '.'));
+  if (r.tool) {
+    step('Tính toán', h('p', {}, 'Mô hình chỉ chọn công cụ và tham số; Neo4j hoặc NetworkX tính kết quả, không chạy mã do mô hình sinh ra.'),
+      h('div', { class: 'code' }, h('pre', {}, `${r.tool}(${Object.entries(r.args || {}).map(([k, v]) => `${k}="${v}"`).join(', ')})`)));
+  }
+  if (r.plan) {
+    let prev = null;
+    step('Kế hoạch theo bước nhảy', h('ul', { class: 'hops' }, (r.trace || []).map(t => {
+      const start = t.from !== prev ? params[t.from] || t.from : '↳';
+      prev = t.from;
+      return h('li', {}, h('code', {}, t.hop), h('span', {}, `${start} → ${t.meaning}: `, h('span', { class: 'n' }, int(t.count)), ' thực thể',
+        t.sample && t.sample.length ? h('span', { style: 'color:var(--ink-3)' }, `, ví dụ ${t.sample.slice(0, 3).join(', ')}`) : null));
+    })));
+    const bad = new Set((r.checks || []).map(c => c.slice(0, 2)));
+    step('Kiểm tra tự động',
+      h('ul', { class: 'checks' }, CHECKS.map(([code, label]) => h('li', { class: bad.has(code) ? 'warn' : '' }, bad.has(code) ? `${label}: ${r.check_labels[code]}` : label))),
+      r.escalated ? h('p', { style: 'margin-top:8px' }, `Kế hoạch nhanh bị cảnh báo (${r.fast_problems.map(p => r.check_labels[p.slice(0, 2)] || p).join('; ')}) nên hệ thống lập lại kế hoạch bằng chế độ suy nghĩ.`) : null);
+    const copy = h('button', { type: 'button', class: 'ghost copy' }, 'Sao chép');
+    copy.addEventListener('click', async () => { await navigator.clipboard.writeText(r.query || ''); copy.textContent = 'Đã chép'; setTimeout(() => { copy.textContent = 'Sao chép'; }, 1400); });
+    step('Truy vấn Cypher được biên dịch từ kế hoạch', h('div', { class: 'code' }, h('pre', {}, r.query || ''), copy),
+      h('p', { style: 'margin-top:8px;color:var(--ink-3);font-size:13px' }, `${r.model_calls} lần gọi mô hình${r.thinking ? ', có chế độ suy nghĩ' : ''} · ${dec(r.seconds, 1)} giây.`));
+  }
+  return h('ol', { class: 'steps' }, items);
+}
+
+// ------------------------------------------------------------------ overview
+const ALGO_VI = { louvain: 'Louvain', leiden: 'Leiden', label_propagation: 'Label propagation' };
+
+function bars(rows, { max, cls = '', value = r => int(r.n), tipHtml } = {}) {
+  const top = max || Math.max(...rows.map(r => r.n));
+  return h('ul', { class: 'bars' }, rows.map(r => {
+    const li = h('li', { tabindex: '0', 'aria-label': `${r.label}: ${value(r)}` },
+      h('span', { class: 'lab' }, r.label),
+      h('span', { class: 'track' }, h('span', { class: `fill ${r.cls || cls}`, style: `width:${Math.max(0.3, (r.n / top) * 88)}%` }), h('span', { class: 'val' }, value(r))));
+    if (tipHtml) {
+      li.addEventListener('mousemove', e => showTip(tipHtml(r), e.clientX, e.clientY));
+      li.addEventListener('mouseleave', hideTip);
+      li.addEventListener('focus', () => { const b = li.getBoundingClientRect(); showTip(tipHtml(r), b.left + 160, b.top); });
+      li.addEventListener('blur', hideTip);
+    }
+    return li;
+  }));
+}
+
+async function renderOverview() {
+  const root = $('#overview');
+  root.replaceChildren(h('div', { class: 'loading', style: 'height:50vh' }, 'Đang tải số liệu…'));
+  const d = await api('/api/overview');
+  if (!d.summary) { root.replaceChildren(errorBox('Không tải được số liệu', d.message)); return; }
+  S.overviewDone = true;
+  const s = d.summary, k = s.kinds;
+  const news = s.relations.filter(r => !r.derived);
+  const derived = s.relations.filter(r => r.derived);
+  const section = (title, caption, ...content) => h('section', { class: 'ov-section' }, h('header', {}, h('h2', {}, title), caption ? h('p', {}, caption) : null), h('div', {}, ...content));
+
+  const parts = [
+    h('div', { class: 'ov-head reveal' },
+      h('div', {}, h('p', { class: 'eyebrow' }, `Toàn cảnh · graph ${s.run}`), h('div', { class: 'hero-figure' }, int(s.nodes)),
+        h('p', { class: 'hero-label' }, `nhân vật: ${int(k.players)} cầu thủ, ${int(k.coaches)} HLV, ${int(k.agents)} người đại diện và ${int(k.clubs)} CLB.`)),
+      h('p', { class: 'lede' }, 'Mỗi cạnh trích từ báo đều gắn bài báo nguồn. Các mạng đồng đội, cầu thủ–HLV và dòng chuyển nhượng được suy ra từ mốc sự nghiệp trên Wikidata và đếm riêng.')),
+    h('dl', { class: 'stat-row' },
+      h('div', { class: 'stat' }, h('dt', {}, 'Quan hệ trích từ báo'), h('dd', {}, int(s.news_edges))),
+      h('div', { class: 'stat' }, h('dt', {}, 'Bài báo nguồn'), h('dd', {}, int(s.articles))),
+      h('div', { class: 'stat' }, h('dt', {}, 'Quan hệ suy diễn'), h('dd', {}, int(s.edges - s.news_edges))),
+      h('div', { class: 'stat' }, h('dt', {}, 'Giai đoạn bài báo'), h('dd', {}, `${s.years[0]}–${s.years[1]}`))),
+    section('Quan hệ trích từ báo chí', `${news.length} loại quan hệ, ${int(s.news_edges)} cạnh. Rê chuột lên từng thanh để xem tỷ trọng.`,
+      bars(news.map(r => ({ ...r, label: r.label })), { tipHtml: r => `<b>${escapeHtml(r.label)}</b><br>${int(r.n)} cạnh · ${dec(100 * r.n / s.news_edges, 1)}%` }),
+      h('p', { class: 'more', style: 'margin-top:18px' }, 'Suy diễn từ Wikidata, đếm riêng: ' + derived.map(r => `${r.label} ${int(r.n)}`).join(' · ') + '.')),
+  ];
+
+  if (d.small_world) {
+    const w = d.small_world;
+    const pair = (title, real, rand, digits) => h('div', {}, h('h3', {}, title),
+      bars([{ label: 'Mạng thật', n: real }, { label: 'Ngẫu nhiên', n: rand, cls: 'base' }], { value: r => dec(r.n, digits),
+        tipHtml: r => `<b>${title}</b><br>${r.label}: ${dec(r.n, digits)}` }));
+    parts.push(section('Mạng đồng đội là một thế giới nhỏ',
+      `${int(w.nodes)} người, ${int(w.edges)} cạnh, bậc trung bình ${dec(w.average_degree, 1)}. So với mạng ngẫu nhiên cùng kích thước: đường đi gần như ngắn bằng, nhưng phân cụm dày hơn nhiều lần.`,
+      h('div', { class: 'compare' }, pair('Độ dài đường đi trung bình L', w.L, w.L_random, 3), pair('Hệ số phân cụm C', w.C, w.C_random, 3)),
+      h('div', { class: 'key' }, h('span', {}, h('i'), 'Mạng đồng đội'), h('span', {}, h('i', { class: 'base' }), 'Mạng ngẫu nhiên cùng số nút và cạnh')),
+      h('div', { class: 'figures' },
+        h('div', {}, h('b', {}, dec(w.sigma, 2)), h('span', {}, 'σ (sigma): lớn hơn 1 là thế giới nhỏ')),
+        h('div', {}, h('b', {}, dec(w.omega_approx, 3)), h('span', {}, 'ω xấp xỉ: gần 0 là thế giới nhỏ')))));
+  }
+  if (d.communities.length) {
+    parts.push(section('Cộng đồng', 'Ba thuật toán phát hiện cộng đồng trên mạng đồng đội. NMI đo mức trùng với CLB chính của từng người.',
+      h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', {}, 'Thuật toán'), h('th', { class: 'num' }, 'Số cộng đồng'), h('th', { class: 'num' }, 'Modularity'), h('th', { class: 'num' }, 'NMI với CLB chính'))),
+        h('tbody', {}, d.communities.map(c => h('tr', {}, h('td', {}, ALGO_VI[c.name] || c.name), h('td', { class: 'num' }, int(c.communities)),
+          h('td', { class: 'num' }, dec(c.modularity, 3)), h('td', { class: 'num' }, dec(c.nmi_with_main_club, 3))))))));
+  }
+  if (d.core) {
+    const c = d.core;
+    parts.push(section('Lõi mạng và hạt nhân cộng đồng', `Lõi chính là ${c.k_max}-core: mỗi người trong đó có ít nhất ${c.k_max} đồng đội cũng thuộc lõi. Mỗi cộng đồng Leiden có hạt nhân riêng.`,
+      h('div', { class: 'figures', style: 'margin:0 0 28px' },
+        h('div', {}, h('b', {}, int(c.k_max)), h('span', {}, 'k lớn nhất')),
+        h('div', {}, h('b', {}, int(c.main_core.size)), h('span', {}, 'người trong lõi chính')),
+        h('div', {}, h('b', {}, dec(c.main_core.density, 3)), h('span', {}, 'mật độ lõi chính')),
+        c.spearman != null ? h('div', {}, h('b', {}, dec(c.spearman, 3)), h('span', {}, 'Spearman(lõi, bậc)')) : null),
+      h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', { class: 'num' }, 'Kích thước'), h('th', { class: 'num' }, 'k hạt nhân'), h('th', {}, 'CLB chính'), h('th', {}, 'Tiêu biểu'))),
+        h('tbody', {}, c.nuclei.map((n, i) => h('tr', {}, h('td', {}, i + 1), h('td', { class: 'num' }, int(n.size)), h('td', { class: 'num' }, n.k),
+          h('td', {}, n.clubs.join(', ')), h('td', {}, n.members.slice(0, 4).map((m, j) => [j ? ', ' : '', entButton(m)]))))))));
+  }
+  const central = d.central || {};
+  if (Object.keys(central).length) {
+    const rank = (title, rows, digits) => h('div', {}, h('h3', {}, title), h('ol', {}, (rows || []).slice(0, 10).map(([name, v]) =>
+      h('li', {}, entButton(name), h('span', { class: 'v' }, digits ? dec(v, digits) : int(v))))));
+    parts.push(section('Nhân vật trung tâm', 'Ba cách đo vị trí trung tâm trong mạng đồng đội. Bấm vào tên để xem chân dung.',
+      h('div', { class: 'ranks' }, rank('Số đồng đội', central.degree), rank('PageRank', central.pagerank, 4), rank('Trung gian (betweenness)', central.betweenness_sampled_300_sources, 4))));
+  }
+  root.replaceChildren(...parts);
+}
+
+// ------------------------------------------------------------------ search
+const search = $('#search'), searchInput = $('#searchInput'), results = $('#searchResults');
+let hits = [], active = 0;
+async function openSearch() {
+  search.hidden = false; searchInput.value = ''; renderHits(); searchInput.focus();
+  if (!S.names) { S.names = await api('/api/names'); renderHits(); }
+}
+function closeSearch() { search.hidden = true; }
+function renderHits() {
+  const q = fold(searchInput.value.trim());
+  const all = Array.isArray(S.names) ? S.names : [];
+  hits = (q ? all.filter(n => n.key.includes(q)).sort((a, b) => (b.key.startsWith(q) - a.key.startsWith(q)) || b.degree - a.degree) : all).slice(0, 8);
+  active = 0;
+  results.replaceChildren(...(hits.length ? hits.map((n, i) => {
+    const li = h('li', { role: 'option', 'aria-selected': String(i === active) }, glyph(n.kind), h('span', {}, n.name), h('span', { class: 'k' }, KIND_VI[n.kind]));
+    li.addEventListener('mousemove', () => select(i));
+    li.addEventListener('click', () => pick(i));
+    return li;
+  }) : [h('li', { class: 'none' }, S.names ? 'Không tìm thấy tên này trong đồ thị.' : 'Đang tải danh sách…')]));
+}
+function select(i) { active = i; [...results.children].forEach((li, j) => li.setAttribute('aria-selected', String(j === i))); }
+function pick(i) { const n = hits[i]; if (!n) return; closeSearch(); openEntity(n.name); }
+searchInput.addEventListener('input', renderHits);
+searchInput.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); select(Math.min(active + 1, hits.length - 1)); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); select(Math.max(active - 1, 0)); }
+  if (e.key === 'Enter') { e.preventDefault(); pick(active); }
+});
+search.addEventListener('mousedown', e => { if (e.target === search) closeSearch(); });
+$('#searchOpen').addEventListener('click', openSearch);
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+  if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else $('#view-ask').dataset.canvas = 'closed'; }
+});
+
+// ------------------------------------------------------------------ start
+route();
+$('#intro').classList.add('reveal');
+autosize();
+refreshStatus().then(() => showConstellation());
+input.focus();

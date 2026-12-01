@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Premier League Graph</title>
+  <meta name="description" content="Hỏi đáp trên mạng quan hệ cầu thủ, huấn luyện viên và câu lạc bộ trích từ báo chí.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23151513'/%3E%3Cpath d='M9 22 16 9l7 13z' fill='none' stroke='%23fbfaf7' stroke-width='2'/%3E%3Ccircle cx='16' cy='9' r='3' fill='%23fbfaf7'/%3E%3Ccircle cx='9' cy='22' r='3' fill='%23fbfaf7'/%3E%3Ccircle cx='23' cy='22' r='3' fill='%23fbfaf7'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#hoi-dap" aria-label="Premier League Graph, về trang hỏi đáp">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22 16 9l7 13z"/><circle cx="16" cy="9" r="3"/><circle cx="9" cy="22" r="3"/><circle cx="23" cy="22" r="3"/></svg>
+      <span class="brand-name">Premier League Graph</span>
+    </a>
+    <nav class="tabs" aria-label="Trang">
+      <a href="#hoi-dap" data-view="ask">Hỏi đáp</a>
+      <a href="#toan-canh" data-view="overview">Toàn cảnh</a>
+    </nav>
+    <button class="search-trigger" id="searchOpen" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+      <span>Tìm nhân vật, CLB</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+    <div class="status" id="status" role="status" aria-live="polite">
+      <span class="status-item" id="statusGraph"><i></i><span>Đồ thị</span></span>
+      <span class="status-item" id="statusModel"><i></i><span>Mô hình</span></span>
+    </div>
+  </header>
+
+  <main class="view ask" id="view-ask" data-canvas="closed">
+    <section class="thread" id="thread" aria-label="Cuộc hỏi đáp">
+      <div class="thread-inner">
+        <div class="intro" id="intro">
+          <p class="eyebrow" id="introEyebrow">Mạng quan hệ bóng đá Anh</p>
+          <h1>Ai từng dẫn dắt ai,<br>ai chơi cùng ai,<br>ai chỉ trích ai.</h1>
+          <p class="lede" id="introLede">Đặt câu hỏi bằng tiếng Việt. Câu trả lời được truy vấn trực tiếp từ đồ thị, kèm đường suy luận và bài báo nguồn.</p>
+          <ol class="suggestions" id="suggestions" aria-label="Câu hỏi gợi ý"></ol>
+        </div>
+        <div class="turns" id="turns"></div>
+      </div>
+      <div class="dock">
+        <div class="notice" id="modelNotice" hidden>
+          <p><strong>Mô hình chưa kết nối.</strong> Hỏi đáp cần phiên Qwen3-4B trên Kaggle. Trang tự kết nối khi phiên bật; trong lúc chờ, bạn vẫn xem được chân dung và toàn cảnh mạng.</p>
+          <button type="button" class="link-button" id="retryModel">Thử kết nối lại</button>
+        </div>
+        <form class="composer" id="composer" autocomplete="off">
+          <label class="sr-only" for="question">Câu hỏi</label>
+          <textarea id="question" rows="1" placeholder="Hỏi về một cầu thủ, HLV hay CLB…" maxlength="300"></textarea>
+          <button type="submit" id="send" aria-label="Gửi câu hỏi">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5"/></svg>
+          </button>
+        </form>
+        <p class="hint">Enter để gửi · Shift + Enter xuống dòng · Bấm vào tên bất kỳ để xem chân dung</p>
+      </div>
+    </section>
+
+    <aside class="canvas" id="canvas" aria-label="Đồ thị">
+      <div class="canvas-bar">
+        <button type="button" class="link-button" id="canvasBack" hidden>← Mạng tổng</button>
+        <span class="canvas-title" id="canvasTitle">Mạng đồng đội</span>
+        <button type="button" class="icon-button" id="canvasClose" aria-label="Đóng đồ thị">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+        </button>
+      </div>
+      <div class="canvas-body" id="canvasBody"></div>
+    </aside>
+    <button type="button" class="canvas-fab" id="canvasOpen">Đồ thị</button>
+  </main>
+
+  <main class="view overview" id="view-overview" hidden>
+    <div class="overview-inner" id="overview"></div>
+  </main>
+
+  <div class="search" id="search" hidden>
+    <div class="search-panel" role="dialog" aria-modal="true" aria-label="Tìm nhân vật hoặc CLB">
+      <div class="search-field">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+        <input id="searchInput" type="search" placeholder="Tên cầu thủ, HLV hoặc CLB" aria-controls="searchResults" autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <ul id="searchResults" class="search-results" role="listbox"></ul>
+    </div>
+  </div>
+
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+
+  <script src="/vendor/vis/vis-network.min.js"></script>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

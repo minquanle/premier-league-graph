@@ -12,6 +12,7 @@ dependencies = ["requests", "beautifulsoup4", "trafilatura", "langdetect", "rapi
 [project.optional-dependencies]
 test = ["pytest"]
 app = ["streamlit==1.40.2", "pyvis==0.3.2", "pandas"]
+web = ["fastapi==0.165.0", "uvicorn==0.55.0", "pyvis==0.3.2"]
 
 [project.scripts]
 player-graph = "player_graph.cli:main"

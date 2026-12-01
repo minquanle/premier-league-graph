@@ -397,6 +397,12 @@ def page_portrait():
 
 
 def render_result(result, draw_graph=True):
+    if result.get('parts'):
+        for i, (part, sub) in enumerate(result['parts']):
+            md(f'<div class="muted" style="margin:{"0" if i == 0 else "18px"} 0 6px 0;font-weight:600;color:{INK}">'
+               f'{esc(part)}</div>')
+            render_result(sub, draw_graph=draw_graph)
+        return
     params = result.get('params') or {}
     for note in result.get('notes', []):
         md(f'<div class="notice">{esc(note)}</div>')

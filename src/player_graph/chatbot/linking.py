@@ -31,6 +31,18 @@ def link(graph, question):
         if len(surname) >= 4 and surname[0].isupper():
             for match in re.finditer(r'(?<!\w)' + re.escape(surname) + r'(?!\w)', original):
                 candidates.append((match.start(),match.end(),row['name'],'Person'))
+    # A club name typed in part ("liver", "chel", "arse"): an unaccented word of four letters or more that
+    # starts the first word of club names, resolved to the far better connected club (same rule as surnames).
+    # Unaccented only, so Vietnamese words never count; full mentions found above always win.
+    clubs = [(fold(r['name']).split()[0], r['name']) for r in rows if 'Club' in r['labels']]
+    for match in re.finditer(r'(?<!\w)[A-Za-z]{4,}(?!\w)', original):
+        word = match.group().lower()
+        if any(c[0] <= match.start() < c[1] for c in candidates):
+            continue
+        hits = sorted({name for first, name in clubs if first.startswith(word) and first != word},
+                      key=lambda n: -degree.get(n, 0))
+        if hits and (len(hits) == 1 or degree.get(hits[0], 0) >= PROMINENCE * max(1, degree.get(hits[1], 0))):
+            candidates.append((match.start(), match.end(), hits[0], 'Club'))
     accepted=[]
     for c in sorted(set(candidates),key=lambda c: (-(c[1]-c[0]),c[0],c[2])):
         # A shorter mention inside an already accepted longer one ("Kane" in "Harry Kane") is not ambiguous.

@@ -98,7 +98,7 @@ Relation & Direction & Edges & Relation & Direction & Edges\\\midrule
 \end{table}
 
 \subsection{Collection and cleaning}
-Candidate articles came from the topic pages of VnExpress for players and clubs, and from the monthly sitemaps of Nhan Dan English and Viet Nam News; together they gave 28,746 candidates. Titles were classified as analysis, match report, rumour or event, and each collection round favoured the classes that were under-represented and capped the number of articles per topic, so that the corpus is not dominated by match reports, which contain few transfers or appointments. Articles were removed if they did not mention any Premier League club (1,864), were near-duplicate titles (206), were truncated (202), were not about football (189), or turned out to be about other leagues, national teams, women's or youth football (325). After URL and content-hash de-duplication, 6,576 articles remain; they are split into 6,843 chunks of at most 6,000 characters.
+Candidate articles came from the topic pages of VnExpress for players and clubs, and from the monthly sitemaps of Nhan Dan English and Viet Nam News; together they gave 28,746 candidates. Titles were classified as analysis, match report, rumour or event, and each collection round favoured the classes that were under-represented and capped the number of articles per topic, so that the corpus is not dominated by match reports, which contain few transfers or appointments. Articles were removed if they did not mention any Premier League club (1,864), were near-duplicate titles (206), were truncated (202), were not about football (189), or turned out to be about other leagues, national teams, women's or youth football (325). After URL and content-hash de-duplication, 6,576 articles remain; they are split into 6,843 chunks of at most 6,000 characters. Of these articles, 6,169 support at least one edge of the final graph.
 
 \subsection{Relation extraction by distillation}
 \textbf{Teacher labels.} Gemini 3 Flash reads each chunk of the training set and returns JSON with entities, relations, an evidence sentence copied verbatim from the article and an event status. After validation (Section~\ref{sec:validation}), the labels are split by event cluster, so that articles reporting the same event never fall on both sides of the split: 4,324 training, 521 validation and 200 test chunks.
@@ -129,6 +129,21 @@ Every extracted assertion passes automatic checks. The evidence sentence must oc
 \item resignations not stated in the sentence.
 \end{itemize}
 The 4B model produces 43,697 assertions that pass these checks.
+
+\subsection{Entity recognition}\label{sec:ner}
+The student lists every person and club it relies on as a typed entity in the same JSON as the relations, so entities and relations are recognised in one pass. Because a small model can invent or mistype a name, a second recogniser that uses no language model checks them. It proposes name spans from part-of-speech tags (underthesea, Vietnamese) and named entities (spaCy, English), and confirms them against the Wikidata rosters and club aliases described in the next subsection. A person's role, player or coach, comes from the Wikidata occupation property (P106). Table~\ref{tab:ner} measures each layer against the teacher's entity lists on the 200 test chunks. The tagger finds almost every person but also proposes many non-football names; the roster dictionary is more precise and also recognises clubs. Every person name in an extracted relation is then looked up among the names recognised in its article. On the teacher's run, 212 of 35,785 names (0.6\%) are not found; they are flagged for review rather than dropped. In the final graph, 1,950 people are players, 210 coaches, 69 both and 31 have no known role.
+
+\begin{table}[t]\centering\small
+\caption{Name recognition without a language model on the 200 test chunks, against the entity lists of the teacher (not a human reference).}
+\label{tab:ner}
+\begin{tabular}{@{}lcccccc@{}}\toprule
+& \multicolumn{3}{c}{People} & \multicolumn{3}{c}{Clubs}\\\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Layer & P & R & F1 & P & R & F1\\\midrule
+Tagger only (underthesea, spaCy) & 0.620 & 0.969 & 0.756 & -- & -- & --\\
+Roster dictionary only & 0.775 & 0.899 & 0.832 & 0.748 & 0.836 & 0.789\\
+Tagger + dictionary & 0.607 & 0.992 & 0.753 & 0.748 & 0.836 & 0.789\\\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{Entity linking}
 The same person appears under many surface forms (``Maguire'', ``Harry Maguire''), while one surname can refer to several people (``Henderson''). Short names are expanded to full names within the same article when this is unambiguous. Names are then matched against the players and coaches of 82 clubs, fetched from Wikidata with one SPARQL query per club (41,369 people). Only the remaining names are searched individually. Several guards prevent false links:
@@ -242,7 +257,7 @@ Size & Main club & Nucleus $k$ & Typical members\\\midrule
 \end{tabular}
 \end{table}
 
-Leiden and Louvain reach a modularity of about 0.40--0.41, and their communities agree with each player's main club (NMI 0.57--0.59; Table~\ref{tab:communities}). Label propagation merges almost the whole network into one community, so it does not suit a network this dense. The Wikidata-confirmed edges outside the Premier League form their own communities, an Italian one and a Spanish one, which connect to the English clubs through players who moved between leagues.
+Leiden and Louvain reach a modularity of about 0.40--0.41, and their communities agree with each player's main club (NMI 0.57--0.59; Table~\ref{tab:communities}). Label propagation merges almost the whole network into one community, so it does not suit a network this dense. Leiden finds many partitions of almost equal modularity, and the one it returns depends on the seed and the order of the nodes. Recomputed after the graph is loaded into Neo4j, it gives 11 communities with modularity 0.407, whose boundaries differ in detail from Table~\ref{tab:communities}; the interface and the community summaries use such a recomputed partition. The Wikidata-confirmed edges outside the Premier League form their own communities, an Italian one and a Spanish one, which connect to the English clubs through players who moved between leagues.
 
 The $k$-core decomposition \cite{seidman1983network} gives the nucleus of the network. The maximum core is $k=43$ and holds 665 people (density 0.104). Core number and degree are strongly correlated (Spearman 0.943), and all of the 20 highest-PageRank players lie in the main core. Inside each community, the innermost core identifies the squad that held the community together. Nuclei with a high $k$ (Arsenal 38, Chelsea 35) indicate long, stable squads. The lower nuclei of the Italian and Spanish communities ($k=23$ and 24) reflect that only the players connected to the Premier League are in the graph, so their squads are covered sparsely.
 
@@ -289,18 +304,18 @@ The first plan comes from a single greedy call. Six checks then run without any 
 If a check fires, the model re-plans once with reasoning enabled, receiving the problems as feedback. The new plan replaces the fast plan only if it raises strictly fewer problems. Reasoning calls are streamed, because the tunnel used for serving cuts responses that start after 100\,s.
 
 \subsection{Answers, interface and serving}
-Answer rows are rendered by code, never written by the model. Each row of a single-hop news relation cites its own evidence sentence and article; derived results are explained by the drawn path. This is the local search of GraphRAG. For global questions about the whole network (``\vi{Mạng đồng đội chia thành những cộng đồng nào?}''), we follow its global search: each Leiden community of the teammate network gets a fact sheet computed on the graph (main clubs, nucleus, most central people, the coaches most members played under), Qwen3-4B writes a three-to-four-sentence summary from that sheet only, and the question is answered from the summaries of the communities it names, citing them as [C1], [C2], \dots The Streamlit interface has three pages:
+Answer rows are rendered by code, never written by the model. Each row of a single-hop news relation cites its own evidence sentence and article; derived results are explained by the drawn path. This is the local search of GraphRAG. For global questions about the whole network (``\vi{Mạng đồng đội chia thành những cộng đồng nào?}''), we follow its global search: each Leiden community of the teammate network gets a fact sheet computed on the graph (main clubs, nucleus, most central people, the coaches most members played under), Qwen3-4B writes a three-to-four-sentence summary from that sheet only, and the question is answered from the summaries of the communities it names, citing them as [C1], [C2], \dots The web interface (Figure~\ref{fig:app}) puts the conversation at the centre and draws the graph beside it; a Streamlit version offers the same views:
 \begin{itemize}
-\item a \emph{network overview}: small world, communities, $k$-core nuclei and central people;
-\item a \emph{node portrait}: degree, PageRank and core number with their ranks, the person's community and its nucleus, an interactive ego network, the extracted relations and the latest evidence sentences;
-\item \emph{multi-hop question answering}: the linked entities, the route, each hop with its count, the checks, the Cypher query, the cited answer and the explaining subgraph.
+\item \emph{multi-hop question answering}: the linked entities and the route appear before the model is called; the answer is a list with links to source articles, a count, or the chain of a shortest path; on request, each hop with its count, the checks and the Cypher query; and the explaining subgraph;
+\item a \emph{node portrait}, opened by clicking any name or by search: degree, PageRank and core number with their ranks, the person's community and its nucleus, an interactive ego network, the extracted relations and their latest sources;
+\item a \emph{network overview}: relation counts, small world, communities, $k$-core nuclei and central people.
 \end{itemize}
 Qwen3-4B is served by vLLM on two Kaggle T4 GPUs (fp16, tensor parallelism 2), exposed through a tunnel whose address is discovered automatically.
 
 \begin{figure}[t]\centering
-\IfFileExists{figures/app_portrait.png}{\includegraphics[width=0.49\linewidth]{figures/app_portrait.png}}{\fbox{\parbox[c][4.2cm]{0.46\linewidth}{\centering node portrait (screenshot)}}}\hfill
-\IfFileExists{figures/app_qa.png}{\includegraphics[width=0.49\linewidth]{figures/app_qa.png}}{\fbox{\parbox[c][4.2cm]{0.46\linewidth}{\centering question answering with trace (screenshot)}}}
-\caption{The application. Left: portrait of a node with its network position and ego network. Right: a multi-hop answer with the reasoning steps, automatic checks, evidence and explaining subgraph.}
+\IfFileExists{figures/app_qa.png}{\includegraphics[height=8.4cm,keepaspectratio]{figures/app_qa.png}}{\fbox{\parbox[c][4.2cm]{0.56\linewidth}{\centering question answering with trace (screenshot)}}}\hfill
+\IfFileExists{figures/app_portrait.png}{\includegraphics[height=8.4cm,keepaspectratio]{figures/app_portrait.png}}{\fbox{\parbox[c][4.2cm]{0.36\linewidth}{\centering node portrait (screenshot)}}}
+\caption{The web interface, answered live by Qwen3-4B on the final graph. Left: the example question of Section~\ref{sec:qa} (``Which clubs have the coaches of Bukayo Saka managed?''): five clubs, the two hops with their counts, the passed checks, the compiled Cypher query and the explaining subgraph. Right: the portrait of the same player: rank by teammates and PageRank, core number, community and its nucleus, and the most central teammates.}
 \label{fig:app}
 \end{figure}
 
@@ -364,7 +379,7 @@ The v2 and v2b benchmarks come from the same phrasing templates, so v2b is held 
 We built a bilingual, evidence-backed Premier League social network of 2,506 nodes and 5,074 edges, with a 4B model doing all of the language work. An error analysis by an LLM judge guided a Wikidata filter that raised precision from 86.2\% to 93.1\%. The derived networks are small worlds whose communities and $k$-core nuclei follow squads, and these conclusions do not depend on which model extracted the graph. For question answering, a small model plans much better than it writes queries. Its remaining mistakes are systematic, so deterministic checks with selective reasoning work where self-consistency voting does not, reaching 97\% on held-out questions at interactive speed. Future work includes a human-written, end-to-end benchmark, human verification of the LLM judge, better extraction of criticism, which the filter now mostly removes, and checks for relation direction that do not rely on roles.
 
 \section*{Data and Code Availability}
-Code, the graph (nodes, edges, source-article links, derived networks), network-analysis results, graded samples and benchmarks are available at \url{https://github.com/minquanle/premier-league-graph}. Article texts and evidence sentences are not redistributed, for copyright reasons. Every edge links to its source articles.
+Code, the graph (nodes, edges, source-article links, derived networks), network-analysis results, graded samples and benchmarks are available at \url{https://github.com/minquanle/premier-league-graph}. Article texts and evidence sentences are not redistributed, for copyright reasons. Every edge links to its source articles. A script loads the published files into Neo4j, after which the interface runs on them and cites source articles instead of sentences.
 
 \begingroup\small
 \begin{thebibliography}{99}\setlength{\itemsep}{1pt}

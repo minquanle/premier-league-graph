@@ -105,11 +105,25 @@ def ego_edges(graph, name, teammates=12):
 
 
 def node_kinds(graph, names):
+    """Kind each node is drawn as. A person labelled both coach and player is drawn by the role with more news
+    evidence, so one mis-extracted MANAGES edge does not draw a goalkeeper as a coach; the edge itself stays listed."""
     rows = graph.run('''MATCH (n:FootballEntity) WHERE n.canonical_name IN $names
-        RETURN n.canonical_name AS name, [l IN labels(n) WHERE l IN ['Club','Coach','Agent','Player']] AS labels''',
+        RETURN n.canonical_name AS name, [l IN labels(n) WHERE l IN ['Club','Coach','Agent','Player']] AS labels,
+          CASE WHEN n:Coach AND n:Player THEN
+            reduce(s = 0, x IN COLLECT { MATCH (n)-[r:MANAGES|APPOINTED_MANAGER_OF|RESIGNED_FROM|DISMISSED_MANAGER]-(:Club)
+                                         RETURN r.evidence_count } | s + coalesce(x, 1))
+            - reduce(s = 0, x IN COLLECT { MATCH (n)-[r:PLAYS_FOR|TRANSFERRED_TO|LOANED_TO]->(:Club)
+                                           RETURN r.evidence_count } | s + coalesce(x, 1))
+          END AS coach_margin''',
                      {'names': list(names)})
     order = ['Club', 'Coach', 'Agent', 'Player']
-    return {r['name']: next((l for l in order if l in r['labels']), 'Person') for r in rows}
+
+    def kind(r):
+        labels = r['labels']
+        if r['coach_margin'] is not None and r['coach_margin'] < 0:
+            labels = [l for l in labels if l != 'Coach']
+        return next((l for l in order if l in labels), 'Person')
+    return {r['name']: kind(r) for r in rows}
 
 
 def plan_edges(graph, plan, params, types, answers, limit=80):

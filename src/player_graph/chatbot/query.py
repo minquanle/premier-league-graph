@@ -137,10 +137,11 @@ class Graph:
     def close(self):
         self.driver.close()
 
-    def run(self, cypher, params=None, explain=False):
+    def run(self, cypher, params=None, explain=False, timeout=12):
+        """Read-only query. The 12 s limit guards model-written Cypher; fixed internal pulls may ask for more."""
         with self.driver.session(default_access_mode=READ_ACCESS) as session:
             q = ('EXPLAIN ' if explain else '') + cypher
-            with session.begin_transaction(timeout=12) as tx:
+            with session.begin_transaction(timeout=timeout) as tx:
                 return tx.run(q, params or {}).data()
 
 

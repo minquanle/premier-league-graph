@@ -155,8 +155,13 @@ function drawGraph(container, payload, { labels = 'all', onNode = openEntity, an
     },
     interaction: { hover: true, tooltipDelay: 120, keyboard: false, zoomSpeed: 0.6, hideEdgesOnDrag: total > 60 },
   });
-  // maxZoomLevel keeps a three-node answer from being blown up to fill the panel.
-  net.once('stabilizationIterationsDone', () => { net.setOptions({ physics: false }); net.fit({ maxZoomLevel: 1.15, animation: { duration: 500, easingFunction: 'easeOutCubic' } }); });
+  // maxZoomLevel keeps a three-node answer from being blown up to fill the panel. fit() frames node centres only,
+  // so step back 12% to keep the labels of the outermost nodes inside the panel.
+  net.once('stabilizationIterationsDone', () => {
+    net.setOptions({ physics: false });
+    net.fit({ maxZoomLevel: 1.15 });
+    net.moveTo({ scale: net.getScale() * 0.88, animation: { duration: 400, easingFunction: 'easeOutCubic' } });
+  });
   net.on('click', p => { if (p.nodes.length && onNode) onNode(p.nodes[0]); });
   // Hovering a node keeps it and its neighbours, and fades the rest.
   net.on('hoverNode', ({ node }) => {
@@ -276,9 +281,11 @@ async function openEntity(name) {
       h('div', { class: 'people', style: 'margin-top:10px' }, nucleus.members.map(m => chip(m, 'Player')))) : null,
     h('section', { class: 'p-section' }, h('h4', {}, `Quan hệ trích từ báo chí · ${int(d.relations.length)}`),
       d.relations.length ? h('ul', { class: 'rel-list' }, relRows) : h('p', {}, 'Chưa có quan hệ nào được trích từ báo.')),
-    h('section', { class: 'p-section' }, h('h4', {}, 'Bằng chứng mới nhất'),
+    h('section', { class: 'p-section' }, h('h4', {}, d.evidence.some(e => e.quote) ? 'Bằng chứng mới nhất' : 'Bài báo nguồn mới nhất'),
       d.evidence.length ? h('ul', { class: 'rel-list' }, d.evidence.map(e => h('li', {},
-        h('span', { class: 'rel' }, e.label), h('span', {}, h('strong', {}, e.other), h('span', { class: 'quote' }, `“${e.quote}”`)),
+        // The published dataset keeps source links but not evidence sentences (copyright): show the article title then.
+        h('span', { class: 'rel' }, e.label), h('span', {}, h('strong', {}, e.other),
+          e.quote ? h('span', { class: 'quote' }, `“${e.quote}”`) : h('span', { class: 'quote' }, e.title || '')),
         h('a', { class: 'when', href: e.url, target: '_blank', rel: 'noopener' }, (e.published || '').slice(0, 10) + ' ↗'))))
         : h('p', {}, 'Dữ liệu đang nạp không kèm câu trích dẫn từ báo (bộ dữ liệu công bố chỉ giữ link bài).')));
   setCanvas(d.is_club ? 'Chân dung CLB' : 'Chân dung nhân vật', portrait, { back: true });
@@ -295,7 +302,8 @@ input.addEventListener('keydown', e => {
 });
 $('#composer').addEventListener('submit', e => { e.preventDefault(); submit(input.value); });
 
-const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước' };
+const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước',
+  global: 'Câu hỏi toàn mạng: tóm tắt cộng đồng (GraphRAG)', compound: 'Câu hỏi ghép: trả lời từng phần' };
 const CHECKS = [['V1', 'Dùng đủ thực thể'], ['V2', 'Vai trò khớp'], ['V3', 'Có quan hệ được hỏi'], ['V5', 'Đúng loại đáp án'], ['V4', 'Có kết quả']];
 
 async function submit(raw) {
@@ -349,6 +357,18 @@ const notes = list => (list || []).map(n => h('p', { class: 'note' }, n));
 
 function renderAnswer(r) {
   const box = h('div', { class: 'answer' });
+  if (r.route === 'compound')
+    return h('div', {}, (r.parts || []).map(p => h('section', { class: 'part' }, h('h3', { class: 'part-q' }, p.question),
+      p.ok ? [renderAnswer(p), renderActions(p)] : errorBox('Chưa trả lời được', p.message))));
+  if (r.route === 'global') {
+    // GraphRAG global search: the model writes only from the community summaries listed below and cites them.
+    box.insertAdjacentHTML('beforeend', md(r.answer || ''));
+    box.append(h('ol', { class: 'communities' }, (r.communities || []).map(c => h('li', {},
+      h('span', { class: 'cid' }, c.id),
+      h('div', {}, h('strong', {}, c.title), h('span', { class: 'size' }, ` · ${int(c.size)} người`), h('p', {}, c.summary),
+        h('div', { class: 'people' }, c.nucleus.map(n => chip(n, 'Player'))))))));
+    return box;
+  }
   if (r.tool) return renderTool(r, box);
   const packets = r.packets || [];
   const isCount = packets.length === 1 && packets[0].data && packets[0].data.count != null && !packets[0].data.name;
@@ -434,6 +454,9 @@ function renderSteps(r) {
   const step = (title, ...content) => items.push(h('li', { 'data-n': String(items.length + 1).padStart(2, '0') }, h('h4', {}, title), ...content));
   step('Nhận diện thực thể', r.entities.length ? h('div', { class: 'people' }, r.entities.map(e => chip(e.name, e.kind))) : h('p', {}, 'Không có tên riêng: câu hỏi về toàn mạng.'));
   step('Chọn hướng xử lý', h('p', {}, ROUTE_VI[r.route] + (r.tool ? `: công cụ ${r.tool}` : '') + '.'));
+  if (r.communities && r.communities.length)
+    step('Truy xuất tóm tắt cộng đồng', h('p', {}, `${r.communities.length} cộng đồng Leiden liên quan: ${r.communities.map(c => `${c.id} ${c.title}`).join('; ')}. ` +
+      'Mỗi bản tóm tắt được Qwen3-4B viết từ bảng số liệu tính trên đồ thị; câu trả lời chỉ dùng các bản tóm tắt này và trích dẫn chúng.'));
   if (r.tool) {
     step('Tính toán', h('p', {}, 'Mô hình chỉ chọn công cụ và tham số; Neo4j hoặc NetworkX tính kết quả, không chạy mã do mô hình sinh ra.'),
       h('div', { class: 'code' }, h('pre', {}, `${r.tool}(${Object.entries(r.args || {}).map(([k, v]) => `${k}="${v}"`).join(', ')})`)));
@@ -453,7 +476,7 @@ function renderSteps(r) {
     const copy = h('button', { type: 'button', class: 'ghost copy' }, 'Sao chép');
     copy.addEventListener('click', async () => { await navigator.clipboard.writeText(r.query || ''); copy.textContent = 'Đã chép'; setTimeout(() => { copy.textContent = 'Sao chép'; }, 1400); });
     step('Truy vấn Cypher được biên dịch từ kế hoạch', h('div', { class: 'code' }, h('pre', {}, r.query || ''), copy),
-      h('p', { style: 'margin-top:8px;color:var(--ink-3);font-size:13px' }, `${r.model_calls} lần gọi mô hình${r.thinking ? ', có chế độ suy nghĩ' : ''} · ${dec(r.seconds, 1)} giây.`));
+      h('p', { style: 'margin-top:8px;color:var(--ink-3);font-size:13px' }, `${r.model_calls} lần gọi mô hình${r.thinking ? ', có chế độ suy nghĩ' : ''}${r.seconds != null ? ` · ${dec(r.seconds, 1)} giây` : ''}.`));
   }
   return h('ol', { class: 'steps' }, items);
 }

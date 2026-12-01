@@ -60,6 +60,17 @@ Mô hình đã train có thể trích quan hệ không cần gọi API: `export-
 
 Bản thử hỏi đáp, few-shot/thinking, công cụ phân tích và cách chạy benchmark được mô tả trong [docs/CHATBOT_QA.md](docs/CHATBOT_QA.md). Chạy `scripts/chatbot_qa.py` khi Neo4j và endpoint Qwen3-4B đang hoạt động. Kết quả benchmark là mức khớp truy vấn trên graph, không thay thế đánh giá độ chính xác dữ liệu bóng đá.
 
+Chatbot dùng Qwen3-4B gốc, không cần train. Để bật mô hình bằng tài khoản Kaggle của mình (đã xác minh số điện thoại, có token API trong `~/.kaggle/kaggle.json`):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install kaggle
+# .env cần CHATBOT_LLM_API_KEY và CHATBOT_NTFY_TOPIC: hai chuỗi ngẫu nhiên dài do mình tự đặt
+.\.venv\Scripts\python.exe notebooks/kaggle_serve/build_serve_notebook.py --hours 1.5 --no-wheel
+.\.venv\Scripts\kaggle.exe kernels push -p notebooks/kaggle_serve/kernel --accelerator NvidiaTeslaT4
+```
+
+Token loại mới (bắt đầu bằng `KGAT_`) phải nằm trong biến `KAGGLE_API_TOKEN`; Kaggle CLI 2.x không nhận nó trong `kaggle.json`, và biến cũ `KAGGLE_KEY` nếu sai sẽ làm lệnh báo thiếu xác thực. Notebook riêng tư được tạo trong tài khoản có token trên máy, chạy trên GPU T4 x2 và tự tắt sau số giờ đã đặt. Sau khoảng 5–8 phút, địa chỉ tunnel được gửi lên ntfy và giao diện tự kết nối. `--no-wheel` bỏ dataset wheel vLLM riêng tư của nhóm; khi đó notebook cài vLLM qua Internet.
+
 Yêu cầu: Python 3.11, Docker Desktop.
 
 ```powershell
@@ -108,12 +119,17 @@ Sao chép `.env.example` thành `.env`, điền endpoint tương thích OpenAI c
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[web]"
+docker compose up -d
+# Chỉ cần khi Neo4j chưa có graph: nạp bộ dữ liệu công bố trong dataset/ (thay mọi graph đang có)
+.\.venv\Scripts\python.exe scripts/load_dataset.py
 .\.venv\Scripts\python.exe app/web/server.py
 ```
 
+Bộ dữ liệu công bố chỉ giữ link bài báo, không giữ câu trích dẫn (bản quyền), nên khi nạp từ `dataset/`, câu trả lời dẫn link bài báo nguồn thay cho câu trích. Bản dựng đầy đủ trong `data/graph/<run>` nạp bằng `player_graph.cli import-neo4j` và giữ câu trích.
+
 Mở http://127.0.0.1:8600. Giao diện gồm FastAPI ([app/web/server.py](app/web/server.py)) và HTML/CSS/JS thuần trong [app/web/static/](app/web/static/), không cần build. API gọi thẳng các module của `player_graph.chatbot`; giao diện không tự sinh hay sửa câu trả lời.
 
-- **Hỏi đáp:** khung hội thoại bên trái, khung đồ thị bên phải. Trước khi gọi mô hình, trang hiện ngay thực thể nhận diện được và hướng xử lý. Mỗi câu trả lời kèm danh sách kết quả với nguồn, đồ thị con và mục "Cách tìm ra câu trả lời" (kế hoạch, số thực thể sau mỗi bước, kiểm tra tự động, Cypher).
+- **Hỏi đáp:** khung hội thoại bên trái, khung đồ thị bên phải. Trước khi gọi mô hình, trang hiện ngay thực thể nhận diện được và hướng xử lý. Mỗi câu trả lời kèm danh sách kết quả với nguồn, đồ thị con và mục "Cách tìm ra câu trả lời" (kế hoạch, số thực thể sau mỗi bước, kiểm tra tự động, Cypher). Câu hỏi về toàn mạng ("Mạng đồng đội chia thành những cộng đồng nào?") được trả lời từ tóm tắt cộng đồng (GraphRAG global) và liệt kê các cộng đồng được trích dẫn; câu hỏi ghép được trả lời từng phần.
 - **Chân dung:** bấm vào bất kỳ tên nào, hoặc `Ctrl K` để tìm. Gồm chỉ số mạng, đồ thị quanh nút, hạt nhân cộng đồng và quan hệ trích từ báo.
 - **Toàn cảnh:** số liệu mạng, thế giới nhỏ, cộng đồng, lõi k và nhân vật trung tâm.
 

@@ -1,11 +1,12 @@
 """Builds the Kaggle notebook that serves Qwen3-4B with vLLM and exposes it through a tunnel.
 
-python notebooks/kaggle_serve/build_serve_notebook.py [--hours 1.5]
+python notebooks/kaggle_serve/build_serve_notebook.py [--hours 1.5] [--no-wheel]
+kaggle kernels push -p notebooks/kaggle_serve/kernel --accelerator NvidiaTeslaT4   (GPU T4 x2)
 The API key and the ntfy topic are read from .env (CHATBOT_LLM_API_KEY, CHATBOT_NTFY_TOPIC) and written
 into the private notebook. The tunnel address is published to https://ntfy.sh/<topic>, so the laptop can
 find it while the session is still running (Kaggle only hands out logs after a run ends).
 """
-import json, pathlib, sys
+import json, os, pathlib, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).parent
@@ -93,9 +94,14 @@ cells = [
 nb = {"cells": cells, "metadata": {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
                                    "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
 (OUT / "serve_qwen3_4b.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
-meta = {"id": "lequann/player-graph-qwen3-4b-serve", "title": "player-graph-qwen3-4b-serve",
+# The notebook lives in the account whose API token is on this machine (KAGGLE_USERNAME or ~/.kaggle/kaggle.json).
+KAGGLE_JSON = pathlib.Path.home() / ".kaggle" / "kaggle.json"
+OWNER = (env.get("KAGGLE_USERNAME", "").strip() or os.environ.get("KAGGLE_USERNAME")
+         or (json.loads(KAGGLE_JSON.read_text(encoding="utf-8"))["username"] if KAGGLE_JSON.exists() else "lequann"))
+meta = {"id": f"{OWNER}/player-graph-qwen3-4b-serve", "title": "player-graph-qwen3-4b-serve",
         "code_file": "serve_qwen3_4b.ipynb", "language": "python", "kernel_type": "notebook",
         "is_private": True, "enable_gpu": True, "enable_internet": True,
-        "dataset_sources": ["huudong2003uet/vllm-wheel"], "model_sources": ["qwen-lm/qwen-3/transformers/4b/1"], "competition_sources": [], "kernel_sources": []}
+        # The vLLM wheel dataset is private to the team account; --no-wheel drops it and the notebook pip-installs vLLM.
+        "dataset_sources": [] if "--no-wheel" in sys.argv else ["huudong2003uet/vllm-wheel"], "model_sources": ["qwen-lm/qwen-3/transformers/4b/1"], "competition_sources": [], "kernel_sources": []}
 (OUT / "kernel-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-print("wrote", OUT, "| hours", HOURS)
+print("wrote", OUT, "| owner", OWNER, "| hours", HOURS)

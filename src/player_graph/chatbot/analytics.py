@@ -8,8 +8,9 @@ def _teammate_network(graph):
     """Undirected TEAMMATE_OF network with display names, cached per graph connection."""
     key = id(graph)
     if key not in _CACHE:
+        # Fixed query over the whole network (~110k rows): 4-13 s on a busy laptop, past the 12 s default.
         rows = graph.run('''MATCH (p:Person)-[:TEAMMATE_OF]-(q:Person)
-            RETURN p.entity_id AS p, q.entity_id AS q, p.canonical_name AS name''')
+            RETURN p.entity_id AS p, q.entity_id AS q, p.canonical_name AS name''', timeout=60)
         network, names = nx.Graph(), {}
         for row in rows:
             network.add_edge(row['p'], row['q'])

@@ -201,6 +201,14 @@ kbd {
 .results .src a { color: var(--ink-2); }
 .quote { display: block; margin-top: 4px; color: var(--ink-2); font-size: 13.5px; border-left: 2px solid var(--line-2); padding-left: 10px; }
 .more { margin: 10px 0 0; font-size: 13px; color: var(--ink-3); }
+/* Global questions: the community summaries an answer cites; compound questions: one section per part */
+.communities { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.communities li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.communities .cid { font: 500 12px var(--mono); color: var(--ink-3); padding-top: 3px; }
+.communities .size { color: var(--ink-3); font-size: 13px; }
+.communities p { margin: 4px 0 10px; color: var(--ink-2); font-size: 14px; }
+.part + .part { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+.part-q { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--ink-2); }
 .people + .more { margin-top: 14px; }
 .note { margin: 16px 0 0; padding: 10px 14px; background: var(--sunk); border-radius: 10px; font-size: 14px; color: var(--ink-2); }
 .error { margin: 20px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 10px; color: var(--ink-2); }

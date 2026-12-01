@@ -37,10 +37,12 @@ REL_VI = {'PLAYS_FOR': 'thi đấu cho', 'MANAGES': 'dẫn dắt', 'TEAMMATE_OF'
 CHECK_VI = {'V0': 'kế hoạch sai kiểu', 'V1': 'bỏ sót một thực thể trong câu hỏi',
             'V2': 'vai trò không khớp, có thể ngược chiều quan hệ', 'V3': 'câu hỏi nhắc một quan hệ mà kế hoạch không có',
             'V4': 'kế hoạch không trả về kết quả nào', 'V5': 'loại đáp án không khớp với câu hỏi'}
-EXAMPLES = ['HLV nào từng huấn luyện các đồng đội của Wayne Rooney?',
+# One example per kind of answer, each checked against graph student_4b_v2 with the live model.
+EXAMPLES = ['Các HLV từng huấn luyện Bukayo Saka đã dẫn dắt những CLB nào?',
             'Trong số cầu thủ từng khoác áo Chelsea, ai từng được José Mourinho huấn luyện?',
-            'Những ai từng lên tiếng chỉ trích Mikel Arteta?',
+            'Những ai từng lên tiếng chỉ trích Manchester United?',
             'Có bao nhiêu cầu thủ từng chơi cho cả Arsenal lẫn Chelsea?',
+            'Mạng đồng đội chia thành những cộng đồng nào?',
             'Hạt nhân của mạng đồng đội gồm những ai?',
             'Harry Kane và Mohamed Salah nối với nhau qua những ai?']
 
@@ -331,6 +333,19 @@ def ask(body: Question):
         STATE.lost_model()
         return JSONResponse({'ok': False, 'stage': 'model',
                              'message': 'Mất kết nối tới mô hình (phiên Kaggle có thể đã kết thúc).'}, status_code=503)
+    out = shape(g, result)
+    if result.get('route') == 'compound':
+        # A compound question is answered part by part; the canvas draws all parts together.
+        out['parts'] = [shape(g, r) for _, r in result['parts']]
+        params = result.get('params') or {}
+        edges = [e for _, r in result['parts'] for e in (r.get('edges') or [])]
+        out['graph'] = graph_payload(g, edges, focus=tuple(params.values()))
+    out['seconds'] = round(time.monotonic() - start, 1)
+    return clean(out)
+
+
+def shape(g, result):
+    """The fields the page renders for one answered question (or one part of a compound question)."""
     params = result.get('params') or {}
     fast = result.get('fast') or {}
     attempts = result.get('attempts') or []
@@ -341,10 +356,12 @@ def ask(body: Question):
         'fast_problems': fast.get('problems') or [],
         'check_labels': {p[:2]: CHECK_VI.get(p[:2], p) for p in (result.get('checks') or []) + (fast.get('problems') or [])},
         'model_calls': len(attempts), 'thinking': any(a.get('thinking') for a in attempts),
-        'seconds': round(time.monotonic() - start, 1),
         'graph': graph_payload(g, result.get('edges') or [], focus=tuple(params.values())),
+        # Global questions (GraphRAG global search): the community summaries the answer cites as [C1], [C2], ...
+        'communities': [{k: c.get(k) for k in ('id', 'title', 'size', 'summary')} | {'nucleus': c['nucleus']['members'][:6]}
+                        for c in result.get('communities') or []],
     })
-    return clean(out)
+    return out
 
 
 app.mount('/static', StaticFiles(directory=HERE / 'static'), name='static')

@@ -117,6 +117,8 @@ Sao chép `.env.example` thành `.env`, điền endpoint tương thích OpenAI c
 
 ## Giao diện web (hỏi đáp là trung tâm)
 
+Ứng dụng có hội thoại nhiều lượt và bộ nhớ cục bộ theo từng cuộc trò chuyện: hiểu câu hỏi nối tiếp, nhớ chủ đề/sở thích, phục hồi lịch sử khi mở lại và trả lời bằng văn xuôi có nguồn. Xem [hướng dẫn hội thoại và bộ nhớ](docs/CHATBOT_CONVERSATION.md).
+
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[web]"
 docker compose up -d
@@ -173,12 +175,3 @@ Bộ dữ liệu công bố nằm trong [`dataset/`](dataset/README.md), sinh l�
 Thư mục `data/` (toàn văn bài báo, câu bằng chứng, cache, kết quả trích xuất thô) không đưa lên repository vì thuộc bản quyền nội dung báo chí.
 
 Bài báo dạng preprint arXiv nằm trong [`reports/arxiv/`](reports/arxiv/README.md).
-
-## Hạn chế đã biết
-
-- Độ chính xác của graph chưa được người chấm độc lập kiểm chứng; mẫu chấm được tạo bằng lệnh `graph-stats`.
-- Luật tên giảm được lỗi gán nhầm danh tính nhưng chưa loại hết, nhất là với tên một chữ trùng nhiều người; các số đo bộ nhận dạng tên hiện so với kết quả mô hình, chưa so với người chấm.
-- Luật lọc bóng đá nữ chỉ dựa vào câu bằng chứng.
-- Cạnh suy diễn phụ thuộc ngày thi đấu trên Wikidata; khoảng 13% giai đoạn thi đấu không dùng được. ω là giá trị xấp xỉ.
-- Bộ lọc `--confirm-clubs` loại cả một số cạnh đúng khi Wikidata chưa đầy đủ; luật kiểm tra chiều chưa bao phủ quan hệ cho mượn.
-- `PLAYS_FOR` chiếm khoảng 54% số cạnh, phản ánh tần suất trên báo chí.

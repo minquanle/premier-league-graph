@@ -45,11 +45,12 @@ function md(text) {
   }).join('');
 }
 
-async function api(path, body) {
+async function api(path, body, method) {
   try {
-    const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const res = await fetch(path, { method: method || (body ? 'POST' : 'GET'),
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
     const data = await res.json();
-    return res.ok ? data : { ok: false, ...data };
+    return res.ok ? data : { ok: false, ...data, message: data.message || (typeof data.detail === 'string' ? data.detail : 'Yêu cầu chưa hợp lệ, bạn thử lại nhé.') };
   } catch (error) {
     return { ok: false, message: 'Không kết nối được máy chủ ứng dụng.' };
   }
@@ -65,7 +66,60 @@ function showTip(html, x, y) {
 const hideTip = () => { tip.hidden = true; };
 
 // ------------------------------------------------------------------ state and status
-const S = { status: null, names: null, busy: false, constellation: null, nets: [], canvasEntity: null };
+const S = { status: null, names: null, busy: false, constellation: null, nets: [], canvasEntity: null,
+  conversation: null, turns: [] };
+
+function rememberConversation(id) {
+  try { localStorage.setItem('plg.conversation', id); } catch (_) { /* history still lives on the server */ }
+}
+function memoryHint(memory = {}) {
+  const focus = (memory.focus || []).map(x => x.name).join(' và ');
+  $('#memoryHint').textContent = focus ? `Đang nói về ${focus} · Mình nhớ ngữ cảnh cuộc trò chuyện này.` : 'Mình nhớ ngữ cảnh trong từng cuộc trò chuyện, kể cả khi bạn tải lại trang.';
+}
+async function listConversations() {
+  const data = await api('/api/conversations');
+  const select = $('#conversationSelect');
+  select.replaceChildren(...(data.conversations || []).map(c => h('option', { value: c.id }, c.title)));
+  select.value = S.conversation || '';
+}
+function displayTurn(question, result) {
+  const answer = renderAnswer(result);
+  const ai = h('div', { class: 'msg-ai' }, explained(result) ? reasoning(result, reasonSummary(result)) : null, answer, actions({ question, ...result }, answer));
+  const el = h('article', { class: 'turn' }, h('div', { class: 'msg-user' }, h('div', { class: 'bubble' }, question)), ai);
+  $('#turns').append(el);
+  return el;
+}
+async function loadConversation(id) {
+  if (S.busy) return;
+  const data = await api('/api/conversations/' + encodeURIComponent(id));
+  if (!data.id) return newConversation();
+  S.conversation = data.id; rememberConversation(data.id);
+  S.turns = (data.turns || []).map(t => t.result);
+  $('#turns').replaceChildren();
+  for (const t of data.turns || []) displayTurn(t.question, t.result);
+  setEmpty(!S.turns.length);
+  memoryHint(data.memory); await listConversations();
+  const scroll = $('.thread-inner'); scroll.scrollTop = scroll.scrollHeight;
+}
+async function newConversation() {
+  if (S.busy) return;
+  const data = await api('/api/conversations', {});
+  if (!data.id) { $('#memoryHint').textContent = data.message || 'Chưa mở được cuộc trò chuyện. Bạn thử tải lại trang nhé.'; return; }
+  S.conversation = data.id; S.turns = []; rememberConversation(data.id);
+  $('#turns').replaceChildren(); setEmpty(true); memoryHint();
+  await listConversations();
+}
+async function initConversations() {
+  let id; try { id = localStorage.getItem('plg.conversation'); } catch (_) {}
+  if (id) await loadConversation(id); else await newConversation();
+}
+$('#newConversation').addEventListener('click', async () => { await S.ready; await newConversation(); showConstellation(); input.focus(); });
+$('#conversationSelect').addEventListener('change', async e => { await loadConversation(e.target.value); });
+$('#deleteConversation').addEventListener('click', async () => {
+  if (S.busy || !S.conversation || !confirm('Xóa cuộc trò chuyện này và những điều đã ghi nhớ trong cuộc trò chuyện?')) return;
+  const data = await api('/api/conversations/' + encodeURIComponent(S.conversation), null, 'DELETE');
+  if (data.ok) await newConversation();
+});
 
 async function refreshStatus() {
   const data = await api('/api/status');
@@ -82,7 +136,7 @@ async function refreshStatus() {
   if (graphOk) {
     const s = data.graph;
     $('#introEyebrow').textContent = `Mạng quan hệ bóng đá Anh · ${s.years[0]}–${s.years[1]}`;
-    $('#introLede').textContent = `Đặt câu hỏi bằng tiếng Việt. Câu trả lời được truy vấn trực tiếp từ đồ thị ${int(s.nodes)} nhân vật và ${int(s.news_edges)} quan hệ trích từ ${int(s.articles)} bài báo, kèm đường suy luận và nguồn.`;
+    $('#introLede').textContent = `Bạn muốn tìm hiểu về ai? Mình dựa vào kho dữ liệu ${int(s.nodes)} nhân vật và CLB để giải thích các mối liên hệ, dẫn nguồn và nối tiếp câu chuyện cùng bạn.`;
   }
   if (!$('#suggestions').children.length && data.examples) {
     $('#suggestions').append(...data.examples.map(q => h('li', {}, h('button', { type: 'button', onclick: () => submit(q) }, h('span', {}, q)))));
@@ -319,69 +373,48 @@ const ICON = {
 function setEmpty(empty) {
   const thread = $('#thread');
   if (empty) thread.setAttribute('data-empty', ''); else thread.removeAttribute('data-empty');
-  $('#newChat').hidden = empty;
 }
-
-function newChat() {
-  if (S.busy) return;
-  $('#turns').replaceChildren();
-  setEmpty(true);
-  if (S.canvasEntity == null) showConstellation();
-  input.value = ''; autosize(); input.focus();
-}
-$('#newChat').addEventListener('click', newChat);
+const CONVERSATION_CONTROLS = ['conversationSelect', 'newConversation', 'deleteConversation'];
+const explained = r => Boolean(r.plan || r.tool || (r.communities || []).length);
+const reasonSummary = r => ['Cách tìm ra câu trả lời', ROUTE_VI[r.route], r.seconds != null ? `${dec(r.seconds, 1)} giây` : null].filter(Boolean).join(' · ');
 
 async function submit(raw) {
+  await S.ready;
   const question = (raw || '').trim();
   if (!question || S.busy) return;
   S.busy = true;
-  $('#newChat').disabled = true;
+  for (const id of CONVERSATION_CONTROLS) $('#' + id).disabled = true;
   input.value = ''; autosize();
   setEmpty(false);
   const turn = { question };
 
-  // While the pipeline runs: a progress rule, what it is doing, the names it found and a timer.
-  const label = h('span', {}, 'Đang nhận diện thực thể…');
-  const found = h('span', { class: 'chips' });
-  const timer = h('span', { class: 'timer' });
+  // While the assistant works: a progress rule, what it is doing and a timer.
+  const timer = h('span', { class: 'timer' }, '0,0 giây');
   const ai = h('div', { class: 'msg-ai' }, h('div', { class: 'thinking', role: 'status' },
-    h('div', { class: 'progress' }), h('div', { class: 'thinking-line' }, label, found, timer)));
+    h('div', { class: 'progress' }), h('div', { class: 'thinking-line' }, h('span', {}, 'Mình đang xem lại ngữ cảnh và tìm thông tin…'), timer)));
   const el = h('article', { class: 'turn' }, h('div', { class: 'msg-user' }, h('div', { class: 'bubble' }, question)), ai);
   $('#turns').append(el);
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const t0 = performance.now();
   const tick = setInterval(() => { timer.textContent = dec((performance.now() - t0) / 1000, 1) + ' giây'; }, 100);
-  const finish = (...parts) => {
-    clearInterval(tick);
-    ai.replaceChildren(...parts.flat().filter(Boolean));
-    S.busy = false; $('#newChat').disabled = false; autosize();
-  };
 
-  const linked = await api('/api/link', { question });
-  if (!linked.ok)
-    return finish(errorBox(linked.stage === 'linking' ? 'Chưa nhận diện được tên' : 'Không xử lý được câu hỏi', linked.message), notes(linked.notes), actions(turn));
-  const chips = linked.entities.map(e => chip(e.name, e.kind));
-  if (!S.status || S.status.model.state !== 'ready') {
-    return finish(chips.length ? h('div', { class: 'people', style: 'margin-bottom:10px' }, chips) : null,
-      errorBox('Mô hình chưa kết nối', (chips.length ? 'Các thực thể đã được nhận diện ở trên; bước' : 'Bước') +
-        ' lập kế hoạch và trả lời cần phiên Qwen3-4B trên Kaggle. Trong lúc chờ, bạn vẫn xem được chân dung và toàn cảnh mạng.'),
-      notes(linked.notes), actions(turn));
-  }
-  found.replaceChildren(...chips);
-  label.textContent = linked.route === 'analytics' ? 'Đang chọn công cụ phân tích và tính toán…'
-    : linked.route === 'global' ? 'Đang đọc tóm tắt các cộng đồng…' : 'Đang lập kế hoạch truy vấn trên đồ thị…';
-
-  const res = await api('/api/ask', { question, params: linked.params });
+  const res = await api('/api/ask', { question, conversation_id: S.conversation });
+  clearInterval(tick);
   Object.assign(turn, res);
+  if (res.model_unavailable) refreshStatus();
   if (!res.ok) {
-    finish(errorBox(res.stage === 'model' ? 'Mô hình không phản hồi' : 'Chưa trả lời được', res.message), notes(res.notes), actions(turn));
+    const answer = res.answer ? renderAnswer(res) : null;
+    ai.replaceChildren(answer || errorBox('Mình chưa nhận được câu trả lời', res.message), actions(turn, answer));
     if (res.stage === 'model') refreshStatus();
-    return;
+    return done();
   }
+  S.turns.push(turn); memoryHint(res.memory);
   const answer = renderAnswer(turn);
-  finish(reasoning(turn, `Cách tìm ra câu trả lời · ${ROUTE_VI[turn.route] || 'truy vấn đồ thị'} · ${dec(res.seconds, 1)} giây`),
-    answer, notes(res.notes), actions(turn, answer));
-  if (turn.graph && turn.graph.edges.length) showAnswerGraph(turn);
+  ai.replaceChildren(...[explained(turn) ? reasoning(turn, reasonSummary(turn)) : null, answer, actions(turn, answer)].filter(Boolean));
+  await listConversations();
+  done();
+
+  function done() { S.busy = false; autosize(); for (const id of CONVERSATION_CONTROLS) $('#' + id).disabled = false; input.focus(); }
 }
 
 const errorBox = (title, message) => h('div', { class: 'error' }, h('strong', {}, title + '. '), message || '');
@@ -410,12 +443,28 @@ function actions(turn, answer) {
     row.append(copy);
   }
   row.append(h('button', { type: 'button', class: 'act', title: 'Hỏi lại', 'aria-label': 'Hỏi lại câu này', html: ICON.retry, onclick: () => submit(turn.question) }));
-  if (turn.graph && turn.graph.edges.length)
+  if (turn.graph && turn.graph.edges && turn.graph.edges.length)
     row.append(h('button', { type: 'button', class: 'act', title: 'Xem đồ thị con của câu trả lời', html: ICON.graph, onclick: () => showAnswerGraph(turn) }, 'Đồ thị con'));
   return row;
 }
 
 function renderAnswer(r) {
+  if (r.answer_mode) {
+    const box = h('div', { class: 'answer conversational' });
+    box.insertAdjacentHTML('beforeend', md(r.answer || r.message || 'Bạn có thể nói rõ hơn một chút không?'));
+    if ((r.choices || []).length) box.append(h('div', { class: 'followups' }, r.choices.map(c => h('button', { type: 'button', class: 'chip', onclick: () => submit(c) }, c))));
+    const sources = (r.sources || []).filter(s => /^https?:\/\//.test(s.url || ''));
+    if (sources.length) box.append(h('details', { class: 'answer-details' }, h('summary', {}, `Nguồn tham khảo · ${sources.length}`),
+      h('ol', { class: 'answer-sources' }, sources.map(s => h('li', {}, h('a', { href: s.url, target: '_blank', rel: 'noopener' }, `Nguồn ${s.id}`), s.quote ? h('p', {}, s.quote) : null)))));
+    if ((r.rows || []).length || (r.packets || []).length || r.route === 'global') box.append(h('details', { class: 'answer-details' },
+      h('summary', {}, 'Xem dữ liệu và bằng chứng'), renderStructuredAnswer(r)));
+    if ((r.followups || []).length) box.append(h('div', { class: 'followups' }, r.followups.map(q => h('button', { type: 'button', class: 'followup', onclick: () => submit(q) }, q))));
+    return box;
+  }
+  return renderStructuredAnswer(r);
+}
+
+function renderStructuredAnswer(r) {
   const box = h('div', { class: 'answer' });
   if (r.route === 'compound')
     return h('div', { class: 'answer' }, (r.parts || []).map(p => h('section', { class: 'part' }, h('h3', { class: 'part-q' }, p.question),
@@ -425,7 +474,7 @@ function renderAnswer(r) {
     box.insertAdjacentHTML('beforeend', md(r.answer || ''));
     box.append(h('ol', { class: 'communities' }, (r.communities || []).map(c => h('li', {},
       h('span', { class: 'cid' }, c.id),
-      h('div', {}, h('strong', {}, c.title), h('span', { class: 'size' }, ` · ${int(c.size)} người`), h('p', {}, c.summary),
+      h('div', {}, h('strong', {}, c.title), h('span', { class: 'size' }, ` · ${int(c.size)} người`), h('p', {}, `Hạt nhân k = ${c.nucleus_k}: ${int(c.nucleus_size)} người. Một số thành viên:`),
         h('div', { class: 'people' }, c.nucleus.map(n => chip(n, 'Player'))))))));
     return box;
   }
@@ -500,7 +549,8 @@ function renderSteps(r) {
   const params = r.params || {};
   const items = [];
   const step = (title, ...content) => items.push(h('li', { 'data-n': String(items.length + 1).padStart(2, '0') }, h('h4', {}, title), ...content));
-  step('Nhận diện thực thể', r.entities.length ? h('div', { class: 'people' }, r.entities.map(e => chip(e.name, e.kind))) : h('p', {}, 'Không có tên riêng: câu hỏi về toàn mạng.'));
+  if (r.resolved_question && r.resolved_question !== r.question) step('Hiểu câu hỏi theo ngữ cảnh', h('p', {}, r.resolved_question));
+  step('Nhận diện thực thể', (r.entities || []).length ? h('div', { class: 'people' }, r.entities.map(e => chip(e.name, e.kind))) : h('p', {}, 'Không có tên riêng: câu hỏi về toàn mạng.'));
   step('Chọn hướng xử lý', h('p', {}, ROUTE_VI[r.route] + (r.tool ? `: công cụ ${r.tool}` : '') + '.'));
   if (r.communities && r.communities.length)
     step('Truy xuất tóm tắt cộng đồng', h('p', {}, `${r.communities.length} cộng đồng Leiden liên quan: ${r.communities.map(c => `${c.id} ${c.title}`).join('; ')}. ` +
@@ -655,5 +705,6 @@ route();
 $('#intro').classList.add('reveal');
 autosize();
 if (wide.matches) openCanvas();
+S.ready = initConversations();
 refreshStatus().then(() => showConstellation());
 input.focus();

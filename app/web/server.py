@@ -15,11 +15,11 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import Neo4jError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -28,6 +28,8 @@ from player_graph.chatbot import pipeline, portrait  # noqa: E402
 from player_graph.chatbot.backend import KaggleClient  # noqa: E402
 from player_graph.chatbot.linking import link  # noqa: E402
 from player_graph.chatbot.query import Graph, fold  # noqa: E402
+from player_graph.chatbot.conversation import ConversationService  # noqa: E402
+from player_graph.chatbot.memory import ConversationNotFound  # noqa: E402
 
 REL_VI = {'PLAYS_FOR': 'thi đấu cho', 'MANAGES': 'dẫn dắt', 'TEAMMATE_OF': 'đồng đội', 'PLAYED_UNDER': 'chơi dưới quyền',
           'TRANSFERRED_TO': 'chuyển đến', 'LOANED_TO': 'cho mượn tới', 'CRITICIZES': 'chỉ trích',
@@ -57,6 +59,13 @@ class State:
         self.model = 'connecting'
         self.model_checked = 0.0
         self.discovering = False
+        self._conversations = None
+
+    def conversations(self):
+        with self.lock:
+            if self._conversations is None:
+                self._conversations = ConversationService()
+            return self._conversations
 
     def graph(self):
         with self.lock:
@@ -291,8 +300,50 @@ def entity(name: str):
 
 
 class Question(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=4000)
     params: dict | None = None
+    conversation_id: str | None = None
+
+
+@app.get('/api/conversations')
+def conversations():
+    return {'conversations': STATE.conversations().store.list()}
+
+
+@app.post('/api/conversations')
+def new_conversation():
+    return STATE.conversations().store.create()
+
+
+@app.get('/api/conversations/{ident}')
+def conversation(ident: str):
+    try:
+        saved = STATE.conversations().store.get(ident)
+    except ConversationNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    turns = []
+    for turn in saved['turns']:
+        try:
+            raw = turn['result']
+            result = present(STATE.graph() if raw.get('params') or raw.get('edges') else None, raw)
+        except Exception:
+            # Textual history remains accessible even if Neo4j is temporarily unavailable.
+            result = {**turn['result'], 'entities': [], 'graph': {'nodes': [], 'edges': []}}
+        turns.append({**turn, 'result': clean(result)})
+    return {**saved, 'memory': public_memory(saved['memory'], len(turns)), 'turns': turns}
+
+
+@app.delete('/api/conversations/{ident}')
+def delete_conversation(ident: str):
+    try:
+        STATE.conversations().store.delete(ident)
+    except ConversationNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    return {'ok': True}
+
+
+def public_memory(memory, count):
+    return {'focus': memory.get('focus', []), 'style': memory.get('style', 'normal'), 'remembered_turns': count}
 
 
 def entities_of(g, params):
@@ -320,19 +371,29 @@ def link_question(body: Question):
 @app.post('/api/ask')
 def ask(body: Question):
     client = STATE.client
-    if client is None:
-        return JSONResponse({'ok': False, 'stage': 'model',
-                             'message': 'Mô hình Qwen3-4B chưa kết nối. Hãy bật phiên Kaggle; trang sẽ tự kết nối khi mô hình sẵn sàng.'},
-                            status_code=503)
-    g = STATE.graph()
-    measures()
     start = time.monotonic()
     try:
-        result = pipeline.ask(client, g, body.question.strip(), body.params)
+        result = STATE.conversations().respond(body.question, body.conversation_id, client=client,
+                                                graph=STATE.graph, params=body.params)
+    except ConversationNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
     except OSError:
         STATE.lost_model()
         return JSONResponse({'ok': False, 'stage': 'model',
                              'message': 'Mất kết nối tới mô hình (phiên Kaggle có thể đã kết thúc).'}, status_code=503)
+    if result.get('model_unavailable'):
+        STATE.lost_model()
+    try:
+        out = present(STATE.graph() if result.get('params') or result.get('edges') else None, result)
+    except Exception:
+        out = {**result, 'entities': [], 'graph': {'nodes': [], 'edges': []}}
+    out['seconds'] = round(time.monotonic() - start, 1)
+    return clean(out)
+
+
+def present(g, result):
     out = shape(g, result)
     if result.get('route') == 'compound':
         # A compound question is answered part by part; the canvas draws all parts together.
@@ -340,8 +401,7 @@ def ask(body: Question):
         params = result.get('params') or {}
         edges = [e for _, r in result['parts'] for e in (r.get('edges') or [])]
         out['graph'] = graph_payload(g, edges, focus=tuple(params.values()))
-    out['seconds'] = round(time.monotonic() - start, 1)
-    return clean(out)
+    return out
 
 
 def shape(g, result):
@@ -350,7 +410,8 @@ def shape(g, result):
     fast = result.get('fast') or {}
     attempts = result.get('attempts') or []
     out = {k: result.get(k) for k in ('ok', 'stage', 'message', 'question', 'notes', 'route', 'tool', 'args', 'rows',
-                                      'answer', 'total', 'trace', 'plan', 'query', 'checks', 'escalated', 'packets')}
+                                      'answer', 'total', 'trace', 'plan', 'query', 'checks', 'escalated', 'packets',
+                                      'conversation_id', 'resolved_question', 'answer_mode', 'sources', 'followups', 'choices', 'memory', 'model_unavailable')}
     out.update({
         'params': params, 'entities': entities_of(g, params),
         'fast_problems': fast.get('problems') or [],
@@ -358,7 +419,8 @@ def shape(g, result):
         'model_calls': len(attempts), 'thinking': any(a.get('thinking') for a in attempts),
         'graph': graph_payload(g, result.get('edges') or [], focus=tuple(params.values())),
         # Global questions (GraphRAG global search): the community summaries the answer cites as [C1], [C2], ...
-        'communities': [{k: c.get(k) for k in ('id', 'title', 'size', 'summary')} | {'nucleus': c['nucleus']['members'][:6]}
+        'communities': [{k: c.get(k) for k in ('id', 'title', 'size')} | {'nucleus': c['nucleus']['members'][:6],
+                         'nucleus_size': c['nucleus']['size'], 'nucleus_k': c['nucleus']['k']}
                         for c in result.get('communities') or []],
     })
     return out

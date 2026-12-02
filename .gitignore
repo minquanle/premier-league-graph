@@ -18,6 +18,7 @@ data/llm/
 data/cache/
 data/graph/
 data/train/
+data/chatbot/
 
 # Not published: reference material and upload bundles with article text
 *.pdf

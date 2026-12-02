@@ -35,27 +35,34 @@
   <main class="view ask" id="view-ask" data-canvas="closed">
     <section class="thread" id="thread" aria-label="Cuộc hỏi đáp">
       <div class="thread-inner">
+        <div class="chat-toolbar" aria-label="Quản lý cuộc trò chuyện">
+          <label class="sr-only" for="conversationSelect">Cuộc trò chuyện đã lưu</label>
+          <select id="conversationSelect" aria-label="Cuộc trò chuyện đã lưu"></select>
+          <button type="button" class="ghost" id="newConversation">Cuộc trò chuyện mới</button>
+          <button type="button" class="ghost" id="deleteConversation" aria-label="Xóa cuộc trò chuyện này">Xóa</button>
+        </div>
+        <p class="memory-hint" id="memoryHint" aria-live="polite">Mình nhớ ngữ cảnh trong từng cuộc trò chuyện.</p>
         <div class="intro" id="intro">
           <p class="eyebrow" id="introEyebrow">Mạng quan hệ bóng đá Anh</p>
-          <h1>Ai từng dẫn dắt ai,<br>ai chơi cùng ai,<br>ai chỉ trích ai.</h1>
-          <p class="lede" id="introLede">Đặt câu hỏi bằng tiếng Việt. Câu trả lời được truy vấn trực tiếp từ đồ thị, kèm đường suy luận và bài báo nguồn.</p>
+          <h1>Cùng trò chuyện<br>về bóng đá Anh.</h1>
+          <p class="lede" id="introLede">Bạn muốn tìm hiểu về ai? Mình có thể nối tiếp câu chuyện, giải thích các mối liên hệ và dẫn nguồn để bạn xem thêm.</p>
           <ol class="suggestions" id="suggestions" aria-label="Câu hỏi gợi ý"></ol>
         </div>
         <div class="turns" id="turns"></div>
       </div>
       <div class="dock">
         <div class="notice" id="modelNotice" hidden>
-          <p><strong>Mô hình chưa kết nối.</strong> Hỏi đáp cần phiên Qwen3-4B trên Kaggle. Trang tự kết nối khi phiên bật; trong lúc chờ, bạn vẫn xem được chân dung và toàn cảnh mạng.</p>
+          <p><strong>Mô hình đang ngoại tuyến.</strong> Bạn vẫn có thể xem lại cuộc trò chuyện, hỏi về cách sử dụng và những điều mình đã ghi nhớ. Câu hỏi mới về dữ liệu bóng đá cần phiên Qwen3-4B sẵn sàng.</p>
           <button type="button" class="link-button" id="retryModel">Thử kết nối lại</button>
         </div>
         <form class="composer" id="composer" autocomplete="off">
           <label class="sr-only" for="question">Câu hỏi</label>
-          <textarea id="question" rows="1" placeholder="Hỏi về một cầu thủ, HLV hay CLB…" maxlength="300"></textarea>
+          <textarea id="question" rows="1" placeholder="Bạn muốn tìm hiểu điều gì? Có thể hỏi tiếp theo câu trước…" maxlength="4000"></textarea>
           <button type="submit" id="send" aria-label="Gửi câu hỏi">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5"/></svg>
           </button>
         </form>
-        <p class="hint">Enter để gửi · Shift + Enter xuống dòng · Bấm vào tên bất kỳ để xem chân dung</p>
+        <p class="hint">Enter để gửi · Shift + Enter xuống dòng · Cuộc trò chuyện được lưu trên máy này</p>
       </div>
     </section>
 

@@ -81,8 +81,15 @@ def relevant(question, summaries):
 
 def answer(client, question, summaries):
     chosen = relevant(question, summaries)
-    context = '\n\n'.join(f'[{s["id"]}] {s["title"]} ({s["size"]} người). {s["summary"]}' for s in chosen)
+    # Stored prose can confuse the six example members with the actual nucleus size.
+    # Build global-answer context from computed facts, never from unverified generated summaries.
+    context = json.dumps([{'id': s['id'], 'title': s['title'], 'community_size': s['size'],
+                          'nucleus_size': s['nucleus']['size'], 'nucleus_k': s['nucleus']['k'],
+                          'example_members_only': s['nucleus']['members'],
+                          'central_people': s['central_people'], 'main_clubs': s['main_clubs'],
+                          'coaches_played_under': s['coaches_played_under']} for s in chosen], ensure_ascii=False)
     messages = [{'role': 'system', 'content': ANSWER_SYSTEM},
-                {'role': 'user', 'content': f'Tóm tắt các cộng đồng:\n{context}\n\nCâu hỏi: {question}'}]
+                {'role': 'user', 'content': f'Dữ kiện tính từ đồ thị:\n{context}\nDanh sách example_members_only chỉ là ví dụ, không phải toàn bộ hạt nhân. '
+                 'Số người của cộng đồng là community_size; số người của hạt nhân là nucleus_size.\n\nCâu hỏi: ' + question}]
     text = client.complete(messages, temperature=0, max_tokens=700)['content'].strip()
     return text, [s['id'] for s in chosen]

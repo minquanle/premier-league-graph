@@ -23,7 +23,7 @@ ASSETS = Path(__file__).resolve().parent / 'assets'
 sys.path.insert(0, str(ROOT / 'src'))
 from player_graph.chatbot import portrait  # noqa: E402
 from player_graph.chatbot.backend import KaggleClient  # noqa: E402
-from player_graph.chatbot.pipeline import ask  # noqa: E402
+from player_graph.chatbot.conversation import ConversationService  # noqa: E402
 from player_graph.chatbot.query import Graph  # noqa: E402
 
 # zinc scale and one accent
@@ -397,6 +397,28 @@ def page_portrait():
 
 
 def render_result(result, draw_graph=True):
+    if result.get('answer_mode'):
+        st.markdown(result.get('answer') or result.get('message', ''))
+        for i, choice in enumerate(result.get('choices') or []):
+            if st.button(choice, key=f'choice-{result.get("_turn_id")}-{i}'):
+                st.session_state.pending = choice
+                st.rerun()
+        if result.get('sources'):
+            with st.expander('Nguồn tham khảo'):
+                for source in result['sources']:
+                    if source.get('url', '').startswith(('https://', 'http://')):
+                        st.markdown(f'[{source.get("id", "Nguồn")}]({source["url"]})')
+                        if source.get('quote'):
+                            st.caption(source['quote'])
+        if result.get('rows') or result.get('parts') or result.get('communities'):
+            with st.expander('Xem dữ liệu, bằng chứng và cách tìm câu trả lời'):
+                details = {k: v for k, v in result.items() if k != 'answer_mode'}
+                render_result(details, draw_graph=draw_graph)
+        for i, followup in enumerate(result.get('followups') or []):
+            if st.button(followup, key=f'followup-{result.get("_turn_id")}-{i}'):
+                st.session_state.pending = followup
+                st.rerun()
+        return
     if result.get('parts'):
         for i, (part, sub) in enumerate(result['parts']):
             md(f'<div class="muted" style="margin:{"0" if i == 0 else "18px"} 0 6px 0;font-weight:600;color:{INK}">'
@@ -453,21 +475,48 @@ def render_result(result, draw_graph=True):
             st.code(result['query'], language='cypher')
 
 
+@st.cache_resource
+def conversation_service():
+    return ConversationService()
+
+
 def page_qa():
     llm = client()
-    history = st.session_state.setdefault('history', [])
+    service = conversation_service()
+    if 'conversation_id' not in st.session_state:
+        st.session_state.conversation_id = service.store.create()['id']
+    sessions = service.store.list()
+    session_ids = [s['id'] for s in sessions]
+    titles = {s['id']: s['title'] for s in sessions}
+    if st.session_state.conversation_id not in session_ids:
+        st.session_state.conversation_id = session_ids[0] if session_ids else service.store.create()['id']
+        st.rerun()
+    selector, new_button = st.columns([4, 1])
+    with selector:
+        selected = st.selectbox('Cuộc trò chuyện đã lưu', session_ids,
+                                index=session_ids.index(st.session_state.conversation_id), format_func=lambda x: titles[x])
+        if selected != st.session_state.conversation_id:
+            st.session_state.conversation_id = selected
+            st.rerun()
+    if new_button.button('Trò chuyện mới', icon=':material/add:'):
+        st.session_state.conversation_id = service.store.create()['id']
+        st.rerun()
+    saved = service.store.get(st.session_state.conversation_id)
+    history = [{'question': t['question'], 'result': {**t['result'], '_turn_id': t['id']}} for t in saved['turns']]
+    focus = ', '.join(x['name'] for x in saved['memory'].get('focus', []))
+    st.caption(f'Đang nói về {focus} · Ngữ cảnh được lưu trong cuộc trò chuyện này.' if focus else 'Mình nhớ ngữ cảnh trong từng cuộc trò chuyện, kể cả khi bạn tải lại trang.')
     _, mid, _ = st.columns([1, 6, 1])
     with mid:
         if not history:
             md('<div class="empty"><h2>Hỏi về mạng bóng đá</h2><p>Câu hỏi tiếng Việt, đi qua nhiều quan hệ. Mỗi câu '
-               'trả lời kèm bằng chứng từ báo và đồ thị con giải thích.</p></div>')
+               'trả lời có thể nối tiếp ngữ cảnh trước đó và kèm nguồn để bạn tìm hiểu thêm.</p></div>')
         if llm is None:
             md('<div class="notice">Mô hình Qwen3-4B chưa bật. Hãy chạy notebook phục vụ trên Kaggle (khoảng 8–10 phút) '
                'rồi bấm <b>Kết nối lại</b> ở thanh bên. Hai trang còn lại vẫn dùng được.</div>')
         if not history:
             cols = st.columns(2, gap='small')
             for i, q in enumerate(EXAMPLES):
-                if cols[i % 2].button(q, key=f'ex{i}', use_container_width=True, disabled=llm is None):
+                if cols[i % 2].button(q, key=f'ex{i}', use_container_width=True):
                     st.session_state.pending = q
                     st.rerun()
         for i, item in enumerate(history):
@@ -477,19 +526,18 @@ def page_qa():
                 render_result(item['result'], draw_graph=i == len(history) - 1)
         if history:
             if st.button('Cuộc hội thoại mới', icon=':material/add:'):
-                st.session_state.history = []
+                st.session_state.conversation_id = service.store.create()['id']
                 st.rerun()
-    question = st.chat_input('Hỏi về cầu thủ, HLV, câu lạc bộ…', disabled=llm is None)
+    question = st.chat_input('Bạn muốn tìm hiểu điều gì? Có thể hỏi tiếp theo câu trước…', max_chars=4000)
     question = question or st.session_state.pop('pending', None)
-    if question and llm is not None:
+    if question:
         with mid:
             with st.chat_message('user'):
                 st.markdown(question)
             with st.chat_message('assistant'):
-                with st.status('Đang liên kết thực thể, lập kế hoạch và truy vấn đồ thị…') as status:
-                    result = ask(llm, graph(), question)
+                with st.status('Mình đang xem lại ngữ cảnh và tìm thông tin cho bạn…') as status:
+                    result = service.respond(question, st.session_state.conversation_id, client=llm, graph=graph)
                     status.update(label='Đã xong', state='complete')
-        st.session_state.history = (history + [{'question': question, 'result': result}])[-6:]
         st.rerun()
 
 

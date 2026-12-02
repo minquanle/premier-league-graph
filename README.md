@@ -117,6 +117,8 @@ Sao chép `.env.example` thành `.env`, điền endpoint tương thích OpenAI c
 
 ## Giao diện web (hỏi đáp là trung tâm)
 
+Ứng dụng có hội thoại nhiều lượt và bộ nhớ cục bộ theo từng cuộc trò chuyện: hiểu câu hỏi nối tiếp, nhớ chủ đề/sở thích, phục hồi lịch sử khi mở lại và trả lời bằng văn xuôi có nguồn. Xem [hướng dẫn hội thoại và bộ nhớ](docs/CHATBOT_CONVERSATION.md).
+
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[web]"
 docker compose up -d

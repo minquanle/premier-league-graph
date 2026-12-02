@@ -49,6 +49,19 @@ def link(graph, question):
         if any(c[0]<a[1] and a[0]<c[1] for a in accepted):
             continue
         same=sorted({a for a in candidates if a[:2]==c[:2]}, key=lambda a: -degree.get(a[2], 0))
+        # A full canonical mention wins over another person's surname/alias (Valencia vs Antonio Valencia).
+        exact = [a for a in same if fold(a[2]) == q[c[0]:c[1]]]
+        if len(exact) == 1:
+            same = exact
+            c = exact[0]
+        # Do not turn an explicitly named, absent person into a different person sharing their surname.
+        before = original[:c[0]].rstrip()
+        previous_word = re.search(r'([^\W\d_]+)$', before, re.UNICODE)
+        if (c[3] == 'Person' and fold(c[2]) != q[c[0]:c[1]] and previous_word
+                and previous_word.group()[0].isupper()
+                and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai'}
+                and ' ' not in q[c[0]:c[1]]):
+            continue
         if len(same) > 1:
             # A bare surname: take the far better connected person ("Kane" -> Harry Kane), else ask.
             if degree.get(same[0][2], 0) < PROMINENCE * max(1, degree.get(same[1][2], 0)):

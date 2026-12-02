@@ -29,7 +29,7 @@ NICKNAMES = {
     'barca': 'FC Barcelona', 'barça': 'FC Barcelona', 'barcelona': 'FC Barcelona',
     'hùm xám': 'Bayern Munich', 'bayern': 'Bayern Munich',
     'bà đầm già': 'Juventus', 'juve': 'Juventus', 'psg': 'Paris Saint-Germain',
-    'cr7': 'Cristiano Ronaldo', 'kdb': 'Kevin De Bruyne',
+    'cr7': 'Cristiano Ronaldo', 'kdb': 'Kevin De Bruyne', 'degea': 'David de Gea',
 }
 # Typo tolerance for capitalised names that match nothing exactly: accept one clear winner, ask otherwise.
 FUZZY_ACCEPT, FUZZY_ASK = 90, 82
@@ -170,7 +170,7 @@ def link(graph, question, corrections=None):
         previous_word = re.search(r'([^\W\d_]+)$', before, re.UNICODE)
         if (c[3] == 'Person' and fold(c[2]) != q[c[0]:c[1]] and previous_word
                 and previous_word.group()[0].isupper()
-                and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai'}
+                and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai','tu','den','giua'}
                 and ' ' not in q[c[0]:c[1]]):
             continue
         # Same for the word after: "Frank Lampart" is someone typed in full, not Thomas Frank ("Frank").

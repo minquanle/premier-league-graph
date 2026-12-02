@@ -16,6 +16,8 @@ Giữ nguyên thứ tự các dòng kết quả, nhất là xếp hạng và đ�
 Vai trò Player/Coach không cho biết quốc tịch hoặc tình trạng hiện tại. Không tự thêm quốc tịch, năm sinh,
 thành tích hay chữ "cựu" cho một vai trò nếu dữ kiện không nêu rõ.
 Nếu chỉ là một phần kết quả, nói rõ giới hạn, không coi số dòng hiển thị là tổng số.
+Với filter_by_count, nêu tổng số khớp (R0), số đang hiển thị và điều kiện lọc; mỗi dòng có số liên kết riêng.
+related_names là danh sách dùng để đếm DISTINCT. Số CLB được ghi nhận trong kho dữ liệu có thể chưa đủ toàn bộ sự nghiệp.
 Phân biệt cạnh từ báo và đường suy diễn Wikidata; đồng đội của A từng làm việc với HLV B không chứng minh B huấn luyện A.
 Với chân dung, outgoing=true nghĩa là nhân vật đang hỏi là đầu quan hệ; outgoing=false là chiều ngược lại.
 Mỗi nhận định từ dữ liệu phải gắn mã dòng [R1], [R2]... đúng dòng cung cấp thông tin.
@@ -107,6 +109,9 @@ def _tidy(text):
 def fallback(result):
     """Still answer in sentences if the model is offline or its prose fails validation."""
     rows = result.get('rows') or [p['data'] for p in result.get('packets') or []]
+    if result.get('tool') == 'filter_by_count':
+        from .aggregation import answer
+        return answer(result['args'], rows, result['total'], (result.get('selection') or {}).get('constraints')), []
     if not rows:
         return ('Mình chưa tìm thấy thông tin phù hợp trong dữ liệu đang có. '
                 'Bạn có thể thử một tên đầy đủ hoặc đổi cách hỏi để mình tìm tiếp.'), []
@@ -142,12 +147,8 @@ def fallback(result):
         return 'Hai người nối với nhau qua chuỗi đồng đội: **' + ' → '.join(r['name'] for r in rows) + '**. Các liên kết này được suy ra từ thời gian cùng CLB trên Wikidata.', []
     names = [str(r['name']) for r in rows if r.get('name')]
     question = fold(result.get('resolved_question') or result.get('question') or '')
-    if any(s in question for s in ('hlv', 'huan luyen', 'dan dat')):
-        lead = 'Những cái tên mình tìm được cho câu hỏi về huấn luyện viên là'
-    elif any(s in question for s in ('clb', 'cau lac bo', 'doi bong')):
-        lead = 'Các câu lạc bộ được ghi nhận cho câu hỏi này gồm'
-    else:
-        lead = 'Mình tìm được những cái tên sau trong dữ liệu'
+    # A club mentioned in the question does not make the returned people clubs.
+    lead = 'Mình tìm được những cái tên sau trong dữ liệu'
     answer = lead + ': ' + ', '.join(f'**{n}**' for n in names[:8]) + '.'
     if len(names) > 8:
         answer += ' Bạn có thể mở phần dữ liệu bên dưới để xem danh sách đầy đủ.'
@@ -160,6 +161,28 @@ def fallback(result):
             if s.get('url') and s['url'] not in [x['url'] for x in urls]:
                 urls.append(s)
     return answer, [{'id': i+1, **s} for i, s in enumerate(urls[:6])]
+
+
+def explain_evidence(result):
+    """Expose available provenance; never turn a request for sources into new retrieval."""
+    sources, lines, rules = [], [], []
+    for fact in facts_for(result):
+        for source in fact['sources']:
+            url = source.get('url')
+            if url and re.match(r'^https?://[^\s<>"()]+$',url) and url not in [s['url'] for s in sources]:
+                sources.append({'id':len(sources)+1, **source})
+                label = str(fact['data'].get('name') or 'Dữ kiện')
+                lines.append(f'- {label}: [nguồn {len(sources)}]({url})')
+            if source.get('rule') and source['rule'] not in rules:
+                rules.append(source['rule'])
+    if lines:
+        answer = 'Đây là các nguồn đã gắn với dữ kiện trong câu trả lời trước:\n\n' + '\n'.join(lines[:10])
+    elif result.get('tool'):
+        answer = 'Câu trả lời trước được tính từ các quan hệ trong kho dữ liệu, không có một bài báo riêng làm nguồn cho toàn bộ phép tính. Bạn có thể mở “Xem dữ liệu và bằng chứng” để xem kết quả và truy vấn.'
+    else:
+        answer = 'Câu trả lời trước dựa trên các quan hệ trong đồ thị. Hiện chưa có liên kết bài báo riêng gắn với các kết quả này; đường truy vấn trong phần dữ liệu giúp bạn kiểm tra cách tìm ra chúng.'
+    if rules: answer += '\n\n' + '\n'.join(rules)
+    return {'answer':answer, 'sources':sources, 'followups':[], 'answer_mode':'grounded_evidence'}
 
 
 PRESENT_CLAIM = re.compile(r'\bhiện (đang|tại|nay|giờ)\b|\bbây giờ\b|\bđang (thi đấu|chơi|dẫn dắt|huấn luyện|làm việc|khoác áo)\b', re.I)
@@ -182,16 +205,31 @@ def compose(client, question, result, memory, recent):
 
 
 def _compose(client, question, result, memory, recent):
+    if result.get('tool')=='constrained_path':
+        return {'answer':result['answer'],'sources':[],'followups':[], 'displayed_names':[r['name'] for r in result['rows']], 'answer_mode':'grounded_path'}
+    if result.get('tool') == 'path_between':
+        answer, sources = fallback(result)
+        return {'answer':answer,'sources':sources,'followups':[],
+                'displayed_names':[r['name'] for r in result.get('rows',[])], 'answer_mode':'grounded_path'}
+    if result.get('tool') == 'compare_counts':
+        from .comparison import answer
+        return {'answer':answer(result),'sources':[],'followups':[],
+                'displayed_names':[r['name'] for r in result['rows']], 'answer_mode':'grounded_comparison'}
     facts = facts_for(result)
     if not facts:
         answer, sources = fallback(result)
         return {'answer': answer, 'sources': sources, 'followups': [], 'displayed_names': [], 'answer_mode': 'grounded_fallback'}
     context = {'facts': facts, 'total': result.get('total'), 'shown': len(result.get('rows') or []),
-               'plan': result.get('plan'), 'tool': result.get('tool'), 'params': result.get('params'),
-               'trace': result.get('trace'), 'notes': result.get('notes') or []}
+               'plan': result.get('plan'), 'tool': result.get('tool'), 'args': result.get('args'), 'params': result.get('params'),
+               'trace': result.get('trace'), 'notes': result.get('notes') or [], 'selection': result.get('selection')}
     if context['total'] is not None:
         # Explicit counts are also grounded facts, with a distinct reference.
-        facts.append({'row_id': 'R0', 'data': {'total': context['total'], 'shown': context['shown']}, 'sources': [], 'kind': 'aggregate'})
+        summary = {'total': context['total'], 'shown': context['shown']}
+        if result.get('tool') == 'filter_by_count':
+            from .aggregation import METRICS
+            summary.update({'filter': result['args'], 'count_unit': METRICS[result['args']['metric']][3],
+                            'scope': 'Số lượng được ghi nhận trong kho dữ liệu, có thể chưa đầy đủ sự nghiệp.'})
+        facts.append({'row_id': 'R0', 'data': summary, 'sources': [], 'kind': 'aggregate'})
     preference = memory.get('style', 'normal')
     payload = {'question': question, 'standalone_question': result.get('resolved_question') or result.get('question'),
                'style': preference, 'present_tense_question': bool(result.get('present')),
@@ -231,8 +269,14 @@ def _compose(client, question, result, memory, recent):
         names = list(dict.fromkeys(str(p['data']['name']) for p in facts if p['data'].get('name')))
         positions = {n: fold(answer).find(fold(n)) for n in names}
         displayed = sorted((n for n in names if positions[n] >= 0), key=lambda n: positions[n])
-        if result.get('tool') in ('path_between', 'pagerank_teammates', 'top_clubs') and displayed != names:
+        if result.get('tool') in ('path_between', 'pagerank_teammates', 'top_clubs', 'filter_by_count') and displayed != names:
             raise ValueError('The writer changed the order of ranked/path results')
+        if result.get('tool') == 'filter_by_count':
+            from .aggregation import introduction
+            # Pagination and dataset scope are product guarantees, not optional model phrasing.
+            answer = introduction(result['args'], result['total'], len(result.get('rows') or []),
+                                  (result.get('selection') or {}).get('constraints')) + '\n\n' + answer
+            answer += '\n\nSố lượng được ghi nhận trong kho dữ liệu có thể chưa bao phủ toàn bộ sự nghiệp.'
         followups = [s.strip()[:160] for s in obj.get('followups', []) if isinstance(s, str) and not re.search(r'https?://|[<>]', s)][:2]
         followups = [s for s in followups if not any(x in fold(s) for x in ('bao nhieu lan thi dau','bao nhieu ban thang','phong do hien tai'))]
         return {'answer': answer, 'sources': sources, 'followups': followups, 'displayed_names': displayed, 'answer_mode': 'grounded_narrative'}

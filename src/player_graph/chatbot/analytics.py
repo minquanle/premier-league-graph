@@ -1,5 +1,6 @@
 """Explicit allow-listed computation tools, not arbitrary generated Python execution."""
 import networkx as nx
+from . import aggregation
 
 _CACHE = {}
 
@@ -25,6 +26,8 @@ def _ranked(nodes, degree, names, top=10):
 
 
 def tools(graph, name, args):
+    if name == 'filter_by_count':
+        return aggregation.execute(graph, args)['rows']
     if name == 'count_players':
         return graph.run('''MATCH (p:Person)-[:PLAYS_FOR]->(c:Club {canonical_name:$club})
             RETURN count(DISTINCT p) AS count''', {'club': args['club']})
@@ -70,12 +73,16 @@ def tools(graph, name, args):
 
 
 ALLOWED = {'count_players': {'club'}, 'top_clubs': set(), 'pagerank_teammates': set(), 'network_core': set(),
-           'community_nucleus': {'person'}, 'path_between': {'person', 'other'}}
-WHOLE_GRAPH = {'top_clubs', 'pagerank_teammates', 'network_core'}
+           'community_nucleus': {'person'}, 'path_between': {'person', 'other'},
+           'filter_by_count': aggregation.FIELDS}
+WHOLE_GRAPH = {'top_clubs', 'pagerank_teammates', 'network_core', 'filter_by_count'}
 
 
 def choose_tool(client, question, params):
     import json
+    parsed = aggregation.parse(question) if not params else None
+    if parsed:
+        return 'filter_by_count', parsed, {'content': '', 'parsed': True}
     r = client.complete([{'role': 'system', 'content': '''Select one analytics tool and return JSON {"tool":"...","args":{...}}.
 Available: count_players(club): count distinct people with PLAYS_FOR to club.
 top_clubs(): top 10 clubs by count distinct PLAYS_FOR people.
@@ -83,6 +90,12 @@ pagerank_teammates(): top 10 PageRank nodes of the undirected full TEAMMATE_OF g
 network_core(): the nucleus (largest k-core) of the whole teammate network.
 community_nucleus(person): the community this person belongs to and that community's nucleus (inner k-core).
 path_between(person, other): shortest chain of teammates linking two people.
+filter_by_count(metric, min_count, max_count, limit, count_only): filter or rank ALL entities by their number
+of DISTINCT linked entities. metric must be clubs_played_for (players -> clubs), clubs_managed (coaches -> clubs),
+players_at_club (clubs <- players), players_coached (coaches <- PLAYED_UNDER players), or teammates.
+min_count: inclusive integer >=0, max_count: inclusive integer or null, limit: 1..100 (default 20), count_only: boolean.
+This tool NEEDS NO named person/club. "4 CLB trở lên" means min_count=4, NOT limit=4.
+"trên 4" means min_count=5, "đúng 4" means min_count=max_count=4. Count only when asking how many entities.
 Only use supplied canonical parameters. No code, no other tools. If unsupported return {"tool":"unsupported","args":{}}.'''
     }, {'role':'user','content':'{"question":"Có bao nhiêu cầu thủ ở Arsenal?","params":{"club":"Arsenal"}}'},
        {'role':'assistant','content':'{"tool":"count_players","args":{"club":"Arsenal"}}'},
@@ -103,6 +116,8 @@ Only use supplied canonical parameters. No code, no other tools. If unsupported 
         raise ValueError('Unsupported tool or arguments')
     if name in WHOLE_GRAPH and params:
         raise ValueError('This tool supports the whole graph only, not an entity-scoped analysis')
+    if name == 'filter_by_count':
+        return name, aggregation.validate(args), r
     if any(value not in params.values() for value in args.values()):
         raise ValueError('Tool argument not supplied by entity linker')
     return name, args, r

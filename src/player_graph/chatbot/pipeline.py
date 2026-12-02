@@ -6,7 +6,7 @@ the answer rows bound to their news evidence, and the edges to draw.
 """
 import re
 
-from . import agent, communities, portrait
+from . import agent, aggregation, communities, portrait, comparison, paths
 from .progress import report
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
@@ -335,6 +335,8 @@ def _tool_edges(graph, name, rows):
 
 
 def ask(client, graph, question, params=None):
+    if paths.requested(question):
+        return {'question':question,'notes':[],**paths.execute(graph,question)}
     parts = (split_compound(question) or split_questions(question)) if params is None else None
     if parts:
         # One plan returns one kind of answer: ask each part on its own and show them together.
@@ -366,6 +368,12 @@ def ask(client, graph, question, params=None):
     if outside:
         return outside
     if is_comparison(question, params):
+        # "Ai có ít … hơn?" is answered by comparison.py, which names the side with fewer; compare() covers
+        # every other comparison (more criteria, year filters, refusals) and any "fewer" one comparison.py cannot count.
+        if not years and re.search(r'\bit\b.*\bhon\b', fold(question)):
+            fewer = comparison.execute(graph, question, params)
+            if fewer and fewer.get('ok'):
+                return {**out, **fewer}
         return compare(graph, question, params, years, out)
     if params and WHY.search(fold(question)):
         return why(graph, question, params, out)
@@ -373,6 +381,25 @@ def ask(client, graph, question, params=None):
     if years and out['route'] != 'planner':
         # Community summaries and the network tools describe the whole period at once.
         return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'year', 'message': UNSUPPORTED['year']}
+    path_request = bool(re.search(r'qua nhung ai|di qua ai|phai qua ai|duong di|duong noi|noi voi nhau|noi voi .* qua|ket noi .* qua', fold(question)))
+    if path_request:
+        if re.search(r'(?:qua|dung)\s+\d+\s+(?:nguoi|cau thu|buoc)|tranh|khong qua|bat buoc', fold(question)):
+            return {**out,'ok':False,'stage':'path', 'message':'Công cụ hiện tìm đường đồng đội ngắn nhất. Yêu cầu số người trung gian chính xác hoặc bắt buộc/tránh một người cần điều kiện riêng; mình chưa thể khẳng định đường ngắn nhất đáp ứng điều kiện đó.'}
+        types = agent.param_types(graph, params) if params else {}
+        if len(params)!=2 or any(t!='Person' for t in types.values()) or len(types)!=2:
+            return {**out,'ok':False,'stage':'path',
+                    'message':'Bạn muốn tìm đường đồng đội giữa hai cầu thủ nào? Mình cần nhận diện đủ hai tên để tìm đúng điểm đầu và điểm cuối.'}
+        names = list(params.values())
+        args = {'person':names[0], 'other':names[1]}
+        rows = tools(graph,'path_between',args)
+        return {**out,'ok':True,'route':'analytics','tool':'path_between','args':args,'rows':rows,
+                'answer':_tool_answer('path_between',args,rows),'edges':_tool_edges(graph,'path_between',rows)}
+    compared = comparison.execute(graph, question, params)
+    if compared is not None:
+        return {**out, **compared}
+    if params and re.search(r'\b(?:chua|khong)\s+(?:tung\s+)?(?:choi|thi dau|khoac ao|dan dat)|\b(?:hoac|ngoai tru)\b', fold(question)):
+        return {**out, 'ok':False, 'stage':'scope',
+                'message':'Mình cần xác định rõ nhóm ban đầu trước khi lọc loại trừ hoặc kết hợp các lựa chọn. Bạn hãy tìm nhóm cầu thủ trước, rồi hỏi “Trong số đó ai chưa từng chơi cho Liverpool?”; mình sẽ lọc theo dữ liệu đã ghi nhận.'}
 
     if out['route'] == 'global':
         report('communities')
@@ -393,23 +420,31 @@ def ask(client, graph, question, params=None):
         report('analytics')
         try:
             name, args, _ = choose_tool(client, question, params)
-            rows = tools(graph, name, args)
-            return {**out, 'ok': True, 'tool': name, 'args': args, 'rows': rows,
-                    'answer': _tool_answer(name, args, rows), 'edges': _tool_edges(graph, name, rows)}
-        except OSError:
-            raise  # the model is unreachable: say so, not "no name recognised"
-        except Exception as error:
+        except (ValueError, KeyError, TypeError):
             if not params:
                 return {**out, 'ok': False, 'stage': 'analytics',
-                        'message': 'Mình chưa nhận ra cầu thủ, HLV hay CLB nào trong câu hỏi. Bạn thử viết tên đầy đủ hơn '
-                                   '(ví dụ “Liverpool”, “Harry Kane”), hoặc hỏi về toàn mạng như PageRank, lõi, cộng đồng.',
+                        'message': 'Mình chưa có dữ liệu hoặc công cụ phù hợp để trả lời câu này. '
+                                   'Kho dữ liệu hiện hỗ trợ các mối liên hệ cầu thủ–CLB, HLV, đồng đội, chuyển nhượng và phân tích mạng. '
+                                   'Bạn có thể hỏi, chẳng hạn: “Harry Kane từng chơi cho những CLB nào?”.',
                         'followups': suggestions(graph, params)}
             out['route'] = 'planner'
             out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
+        else:
+            if name == 'filter_by_count':
+                computed = aggregation.execute(graph, args)
+                return {**out, **computed, 'ok': True, 'tool': name, 'args': args,
+                        'answer': aggregation.answer(args, computed['rows'], computed['total']), 'edges': [],
+                        'notes': [*out['notes'], 'Đếm các thực thể khác nhau trong dữ liệu; không phải toàn bộ lịch sử sự nghiệp.']}
+            rows = tools(graph, name, args)
+            return {**out, 'ok': True, 'tool': name, 'args': args, 'rows': rows,
+                    'answer': _tool_answer(name, args, rows), 'edges': _tool_edges(graph, name, rows)}
 
     report('planning')
     result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question), years=years)
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
+    if any(p.startswith(('V1','V3','V5')) for p in result.get('checks') or []):
+        return {**out, 'ok':False, 'stage':'verification',
+                'message':'Truy vấn chưa đáp ứng đầy đủ tên, quan hệ hoặc loại kết quả bạn hỏi. Mình chưa có câu trả lời tin cậy; bạn có thể tách yêu cầu thành từng bước để mình kiểm tra đúng điều kiện không?'}
     if not result['ok']:
         message = ('Mình không tìm được cách trả lời câu này từ các quan hệ trong kho dữ liệu. ' + SCOPE
                    if result.get('unsupported') else 'Mình chưa hiểu rõ câu hỏi này; bạn thử diễn đạt khác hoặc chọn một câu dưới đây.')
@@ -419,10 +454,24 @@ def ask(client, graph, question, params=None):
     report('evidence')
     types = agent.param_types(graph, params)
     rows = result['rows']
+    exclude_anchors = bool(re.search(r'(?:clb|cau lac bo|doi bong)\s+nao\s+khac', fold(question)))
+    filtered_total = None
+    if exclude_anchors and agent.check(result['plan'], types) == 'Club':
+        excluded = [v for k,v in params.items() if types[k]=='Club']
+        if excluded:
+            base = result['query'].rsplit(' RETURN ',1)[0]
+            base += ' WHERE NOT ans.canonical_name IN $excluded_anchors'
+            query_params = {**params,'excluded_anchors':excluded}
+            out['query'] = base + ' RETURN ' + result['query'].rsplit(' RETURN ',1)[1]
+            rows = graph.run(out['query'],query_params)
+            filtered_total = graph.run(base+' RETURN count(DISTINCT ans) AS count',query_params)[0]['count']
+            out['excluded_anchors'] = excluded
     packets, text = _answer(graph, rows, result['provenance'], params)
     answers = [r['name'] for r in rows if r.get('name')]
     trace = agent.trace(graph, result['plan'], params, types, years)
     total = trace[-1]['count'] if len(result['plan']['chains']) == 1 and result['plan']['output'] == 'list' else None
+    if filtered_total is not None:
+        total = filtered_total
     if result['provenance'].get('kind') != 'direct':
         text = text.replace(' [kết quả truy vấn graph; chưa gắn bằng chứng riêng]', '') + \
             '\n\n_Kết quả suy ra qua nhiều bước trên đồ thị; đường suy luận được vẽ ở đồ thị con bên dưới._'

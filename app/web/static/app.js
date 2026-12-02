@@ -67,21 +67,88 @@ const hideTip = () => { tip.hidden = true; };
 
 // ------------------------------------------------------------------ state and status
 const S = { status: null, names: null, busy: false, constellation: null, nets: [], canvasEntity: null,
-  conversation: null, turns: [] };
+  conversation: null, turns: [], conversations: [] };
 
 function rememberConversation(id) {
   try { localStorage.setItem('plg.conversation', id); } catch (_) { /* history still lives on the server */ }
 }
 function memoryHint(memory = {}) {
   const focus = (memory.focus || []).map(x => x.name).join(' và ');
-  $('#memoryHint').textContent = focus ? `Đang nói về ${focus} · Mình nhớ ngữ cảnh cuộc trò chuyện này.` : 'Mình nhớ ngữ cảnh trong từng cuộc trò chuyện, kể cả khi bạn tải lại trang.';
+  $('#memoryHint').textContent = focus ? `Đang nói về ${focus}` : '';
 }
 async function listConversations() {
   const data = await api('/api/conversations');
-  const select = $('#conversationSelect');
-  select.replaceChildren(...(data.conversations || []).map(c => h('option', { value: c.id }, c.title)));
-  select.value = S.conversation || '';
+  S.conversations = data.conversations || [];
+  renderHistory();
 }
+
+// ------------------------------------------------------------------ conversation sidebar
+const DAY = 86400000;
+function historyGroup(updated) {
+  const d = new Date(updated), today = new Date(); today.setHours(0, 0, 0, 0);
+  if (d >= today) return 'Hôm nay';
+  if (d >= today - DAY) return 'Hôm qua';
+  if (d >= today - 7 * DAY) return '7 ngày qua';
+  return 'Cũ hơn';
+}
+function historyWhen(updated) {
+  const d = new Date(updated);
+  return historyGroup(updated) === 'Hôm nay' ? d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+}
+function renderHistory() {
+  const q = fold($('#historySearch').value.trim());
+  // Conversations that were opened but never asked anything stay out of the list.
+  const items = S.conversations.filter(c => c.turn_count > 0 && (!q || fold(c.title).includes(q)));
+  const list = $('#historyList');
+  if (!items.length) {
+    list.replaceChildren(h('p', { class: 'side-empty' }, q ? 'Không có cuộc trò chuyện nào khớp.' : 'Các cuộc trò chuyện của bạn sẽ hiện ở đây.'));
+    return;
+  }
+  const groups = new Map();
+  for (const c of items) {
+    const g = historyGroup(c.updated);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(c);
+  }
+  list.replaceChildren(...[...groups].map(([title, convs]) => h('section', { class: 'side-group' }, h('h5', {}, title),
+    convs.map(c => {
+      const current = c.id === S.conversation;
+      const del = h('button', { type: 'button', class: 'side-del', title: 'Xóa cuộc trò chuyện', 'aria-label': `Xóa “${c.title}”`,
+        html: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 6.5h9M8.5 6.5V5h3v1.5M7 6.5l.6 8.5h4.8l.6-8.5"/></svg>' });
+      del.addEventListener('click', e => { e.stopPropagation(); deleteConversation(c); });
+      const row = h('div', { class: 'side-item' + (current ? ' current' : ''), role: 'button', tabindex: '0',
+          'aria-current': current ? 'true' : null, title: `${c.title}
+${c.turn_count} câu hỏi · ${historyWhen(c.updated)}` },
+        h('span', { class: 'side-item-title' }, c.title), del);
+      const open = async () => {
+        if (!wide.matches) setSidebar(false);
+        if (!current) await loadConversation(c.id);
+        input.focus();
+      };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      return row;
+    }))));
+}
+async function deleteConversation(c) {
+  if (S.busy || !confirm(`Xóa cuộc trò chuyện “${c.title}” và những điều đã ghi nhớ trong đó?`)) return;
+  const data = await api('/api/conversations/' + encodeURIComponent(c.id), null, 'DELETE');
+  if (!data.ok) return;
+  if (c.id === S.conversation) await newConversation(); else await listConversations();
+}
+// Hidden by default; on wide screens the choice to open it is remembered. On narrow screens it is a drawer.
+function setSidebar(open, remember = false) {
+  $('#view-ask').dataset.sidebar = open ? 'open' : 'closed';
+  $('#sideOpen').setAttribute('aria-expanded', String(open));
+  if (remember) try { localStorage.setItem('plg.sidebar', open ? 'open' : 'closed'); } catch (_) {}
+}
+$('#sideClose').addEventListener('click', () => setSidebar(false, wide.matches));
+$('#sideOpen').addEventListener('click', () => setSidebar(true, wide.matches));
+$('#sideScrim').addEventListener('click', () => setSidebar(false));
+$('#historySearch').addEventListener('input', renderHistory);
+$('#newConversationMini').addEventListener('click', () => $('#newConversation').click());
+
 function displayTurn(question, result) {
   const answer = renderAnswer(result);
   const ai = h('div', { class: 'msg-ai' }, explained(result) ? reasoning(result, reasonSummary(result)) : null, answer, actions({ question, ...result }, answer));
@@ -103,6 +170,8 @@ async function loadConversation(id) {
 }
 async function newConversation() {
   if (S.busy) return;
+  // Already on an empty conversation: reuse it instead of piling up empty ones.
+  if (S.conversation && !S.turns.length) { $('#turns').replaceChildren(); setEmpty(true); memoryHint(); return; }
   const data = await api('/api/conversations', {});
   if (!data.id) { $('#memoryHint').textContent = data.message || 'Chưa mở được cuộc trò chuyện. Bạn thử tải lại trang nhé.'; return; }
   S.conversation = data.id; S.turns = []; rememberConversation(data.id);
@@ -113,12 +182,10 @@ async function initConversations() {
   let id; try { id = localStorage.getItem('plg.conversation'); } catch (_) {}
   if (id) await loadConversation(id); else await newConversation();
 }
-$('#newConversation').addEventListener('click', async () => { await S.ready; await newConversation(); showConstellation(); input.focus(); });
-$('#conversationSelect').addEventListener('change', async e => { await loadConversation(e.target.value); });
-$('#deleteConversation').addEventListener('click', async () => {
-  if (S.busy || !S.conversation || !confirm('Xóa cuộc trò chuyện này và những điều đã ghi nhớ trong cuộc trò chuyện?')) return;
-  const data = await api('/api/conversations/' + encodeURIComponent(S.conversation), null, 'DELETE');
-  if (data.ok) await newConversation();
+$('#newConversation').addEventListener('click', async () => {
+  await S.ready; await newConversation(); showConstellation();
+  if (!wide.matches) setSidebar(false);
+  input.focus();
 });
 
 async function refreshStatus() {
@@ -374,7 +441,7 @@ function setEmpty(empty) {
   const thread = $('#thread');
   if (empty) thread.setAttribute('data-empty', ''); else thread.removeAttribute('data-empty');
 }
-const CONVERSATION_CONTROLS = ['conversationSelect', 'newConversation', 'deleteConversation'];
+const CONVERSATION_CONTROLS = ['newConversation', 'newConversationMini'];
 const explained = r => Boolean(r.plan || r.tool || (r.communities || []).length);
 const reasonSummary = r => ['Cách tìm ra câu trả lời', ROUTE_VI[r.route], r.seconds != null ? `${dec(r.seconds, 1)} giây` : null].filter(Boolean).join(' · ');
 
@@ -697,7 +764,7 @@ search.addEventListener('mousedown', e => { if (e.target === search) closeSearch
 $('#searchOpen').addEventListener('click', openSearch);
 addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
-  if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else if (!wide.matches) $('#view-ask').dataset.canvas = 'closed'; }
+  if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else if (!wide.matches && $('#view-ask').dataset.sidebar === 'open') setSidebar(false); else if (!wide.matches) $('#view-ask').dataset.canvas = 'closed'; }
 });
 
 // ------------------------------------------------------------------ start
@@ -705,6 +772,8 @@ route();
 $('#intro').classList.add('reveal');
 autosize();
 if (wide.matches) openCanvas();
+let sidePref; try { sidePref = localStorage.getItem('plg.sidebar'); } catch (_) {}
+setSidebar(wide.matches && sidePref === 'open');
 S.ready = initConversations();
 refreshStatus().then(() => showConstellation());
 input.focus();

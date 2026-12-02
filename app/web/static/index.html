@@ -32,16 +32,27 @@
     </div>
   </header>
 
-  <main class="view ask" id="view-ask" data-canvas="closed">
+  <main class="view ask" id="view-ask" data-canvas="closed" data-sidebar="closed">
+    <aside class="sidebar" id="sidebar" aria-label="Các cuộc trò chuyện">
+      <div class="side-head">
+        <span class="side-title">Cuộc trò chuyện</span>
+        <button type="button" class="icon-btn" id="sideClose" aria-label="Thu gọn danh sách" title="Thu gọn danh sách"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/></svg></button>
+      </div>
+      <button type="button" class="side-new" id="newConversation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>Cuộc trò chuyện mới</button>
+      <div class="side-search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+        <label class="sr-only" for="historySearch">Tìm cuộc trò chuyện</label>
+        <input id="historySearch" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off">
+      </div>
+      <nav class="side-list" id="historyList" aria-label="Cuộc trò chuyện đã lưu"></nav>
+    </aside>
+    <div class="side-scrim" id="sideScrim" aria-hidden="true"></div>
     <section class="thread" id="thread" aria-label="Cuộc hỏi đáp" data-empty>
       <div class="thread-inner" id="threadScroll">
         <div class="chat-toolbar" aria-label="Quản lý cuộc trò chuyện">
-          <label class="sr-only" for="conversationSelect">Cuộc trò chuyện đã lưu</label>
-          <select id="conversationSelect" aria-label="Cuộc trò chuyện đã lưu"></select>
-          <button type="button" class="ghost" id="newConversation">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>Cuộc trò chuyện mới</button>
-          <button type="button" class="ghost" id="deleteConversation" aria-label="Xóa cuộc trò chuyện này">Xóa</button>
-          <p class="memory-hint" id="memoryHint" aria-live="polite">Mình nhớ ngữ cảnh trong từng cuộc trò chuyện.</p>
+          <button type="button" class="icon-btn side-opener" id="sideOpen" aria-label="Mở danh sách cuộc trò chuyện" aria-controls="sidebar" title="Mở danh sách cuộc trò chuyện"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/></svg></button>
+          <button type="button" class="icon-btn side-opener" id="newConversationMini" aria-label="Cuộc trò chuyện mới" title="Cuộc trò chuyện mới"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg></button>
+          <p class="memory-hint" id="memoryHint" aria-live="polite"></p>
         </div>
         <div class="intro" id="intro">
           <p class="eyebrow" id="introEyebrow">Mạng quan hệ bóng đá Anh</p>

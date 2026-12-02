@@ -21,6 +21,10 @@
       <a href="#hoi-dap" data-view="ask">Hỏi đáp</a>
       <a href="#toan-canh" data-view="overview">Toàn cảnh</a>
     </nav>
+    <button class="new-chat" id="newChat" type="button" hidden>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>
+      <span>Cuộc trò chuyện mới</span>
+    </button>
     <button class="search-trigger" id="searchOpen" type="button">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
       <span>Tìm nhân vật, CLB</span>
@@ -33,8 +37,8 @@
   </header>
 
   <main class="view ask" id="view-ask" data-canvas="closed">
-    <section class="thread" id="thread" aria-label="Cuộc hỏi đáp">
-      <div class="thread-inner">
+    <section class="thread" id="thread" aria-label="Cuộc hỏi đáp" data-empty>
+      <div class="thread-inner" id="threadScroll">
         <div class="intro" id="intro">
           <p class="eyebrow" id="introEyebrow">Mạng quan hệ bóng đá Anh</p>
           <h1>Ai từng dẫn dắt ai,<br>ai chơi cùng ai,<br>ai chỉ trích ai.</h1>

@@ -199,6 +199,7 @@ function setCanvas(title, content, { back = false } = {}) {
   body.scrollTop = 0;
 }
 function openCanvas() { $('#view-ask').dataset.canvas = 'open'; }
+const wide = matchMedia('(min-width: 1081px)');
 $('#canvasClose').addEventListener('click', () => { $('#view-ask').dataset.canvas = 'closed'; });
 $('#canvasOpen').addEventListener('click', openCanvas);
 $('#canvasBack').addEventListener('click', () => showConstellation());
@@ -293,7 +294,7 @@ async function openEntity(name) {
   drawGraph(graph, d.graph, { onNode: n => n !== d.name && openEntity(n) });
 }
 
-// ------------------------------------------------------------------ asking
+// ------------------------------------------------------------------ asking (chat thread)
 const input = $('#question');
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; $('#send').disabled = S.busy || !input.value.trim(); }
 input.addEventListener('input', autosize);
@@ -306,60 +307,119 @@ const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập k
   global: 'Câu hỏi toàn mạng: tóm tắt cộng đồng (GraphRAG)', compound: 'Câu hỏi ghép: trả lời từng phần' };
 const CHECKS = [['V1', 'Dùng đủ thực thể'], ['V2', 'Vai trò khớp'], ['V3', 'Có quan hệ được hỏi'], ['V5', 'Đúng loại đáp án'], ['V4', 'Có kết quả']];
 
+const svg = markup => { const t = document.createElement('template'); t.innerHTML = markup.trim(); return t.content.firstChild; };
+const ICON = {
+  chevron: '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5.5 4.5 4.5L8 14.5"/></svg>',
+  copy: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>',
+  check: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg>',
+  retry: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.8 11.5A6 6 0 1 1 14.2 5.8"/><path d="M15.5 3v3.4h-3.4"/></svg>',
+  graph: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="14.5" r="2"/><circle cx="15" cy="14.5" r="2"/><circle cx="10" cy="5" r="2"/><path d="m6 12.7 3-5.9M14 12.7l-3-5.9M7 14.5h6"/></svg>',
+};
+
+function setEmpty(empty) {
+  const thread = $('#thread');
+  if (empty) thread.setAttribute('data-empty', ''); else thread.removeAttribute('data-empty');
+  $('#newChat').hidden = empty;
+}
+
+function newChat() {
+  if (S.busy) return;
+  $('#turns').replaceChildren();
+  setEmpty(true);
+  if (S.canvasEntity == null) showConstellation();
+  input.value = ''; autosize(); input.focus();
+}
+$('#newChat').addEventListener('click', newChat);
+
 async function submit(raw) {
   const question = (raw || '').trim();
   if (!question || S.busy) return;
   S.busy = true;
+  $('#newChat').disabled = true;
   input.value = ''; autosize();
-  $('#intro').hidden = true;
+  setEmpty(false);
   const turn = { question };
-  const meta = h('div', { class: 'meta' });
-  const body = h('div', {});
-  const el = h('article', { class: 'turn' }, h('h2', { class: 'q' }, question), meta, body);
+
+  // While the pipeline runs: a progress rule, what it is doing, the names it found and a timer.
+  const label = h('span', {}, 'Đang nhận diện thực thể…');
+  const found = h('span', { class: 'chips' });
+  const timer = h('span', { class: 'timer' });
+  const ai = h('div', { class: 'msg-ai' }, h('div', { class: 'thinking', role: 'status' },
+    h('div', { class: 'progress' }), h('div', { class: 'thinking-line' }, label, found, timer)));
+  const el = h('article', { class: 'turn' }, h('div', { class: 'msg-user' }, h('div', { class: 'bubble' }, question)), ai);
   $('#turns').append(el);
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-  const pending = h('div', {}, h('div', { class: 'progress' }), h('p', { class: 'pending-text' }, 'Đang nhận diện thực thể…'));
-  body.append(pending);
-  const linked = await api('/api/link', { question });
-  if (!linked.ok) {
-    body.replaceChildren(errorBox(linked.stage === 'linking' ? 'Chưa nhận diện được tên' : 'Không xử lý được câu hỏi', linked.message), ...notes(linked.notes));
-    return done();
-  }
-  meta.append(...(linked.entities.length ? linked.entities.map(e => chip(e.name, e.kind)) : [h('span', {}, 'Câu hỏi về toàn mạng')]),
-    h('i', { class: 'sep' }), h('span', {}, ROUTE_VI[linked.route]));
-  if (!S.status || S.status.model.state !== 'ready') {
-    body.replaceChildren(errorBox('Mô hình chưa kết nối', 'Các thực thể đã được nhận diện ở trên; bước lập kế hoạch và trả lời cần phiên Qwen3-4B trên Kaggle. Trong lúc chờ, bấm vào tên để xem chân dung.'), ...notes(linked.notes));
-    return done();
-  }
-  const timer = h('span', { class: 'timer' }, '0,0 giây');
-  pending.lastChild.replaceChildren(linked.route === 'analytics' ? 'Đang chọn công cụ phân tích và tính toán… ' : 'Mô hình đang lập kế hoạch truy vấn trên đồ thị… ', timer);
   const t0 = performance.now();
   const tick = setInterval(() => { timer.textContent = dec((performance.now() - t0) / 1000, 1) + ' giây'; }, 100);
+  const finish = (...parts) => {
+    clearInterval(tick);
+    ai.replaceChildren(...parts.flat().filter(Boolean));
+    S.busy = false; $('#newChat').disabled = false; autosize();
+  };
+
+  const linked = await api('/api/link', { question });
+  if (!linked.ok)
+    return finish(errorBox(linked.stage === 'linking' ? 'Chưa nhận diện được tên' : 'Không xử lý được câu hỏi', linked.message), notes(linked.notes), actions(turn));
+  const chips = linked.entities.map(e => chip(e.name, e.kind));
+  if (!S.status || S.status.model.state !== 'ready') {
+    return finish(chips.length ? h('div', { class: 'people', style: 'margin-bottom:10px' }, chips) : null,
+      errorBox('Mô hình chưa kết nối', (chips.length ? 'Các thực thể đã được nhận diện ở trên; bước' : 'Bước') +
+        ' lập kế hoạch và trả lời cần phiên Qwen3-4B trên Kaggle. Trong lúc chờ, bạn vẫn xem được chân dung và toàn cảnh mạng.'),
+      notes(linked.notes), actions(turn));
+  }
+  found.replaceChildren(...chips);
+  label.textContent = linked.route === 'analytics' ? 'Đang chọn công cụ phân tích và tính toán…'
+    : linked.route === 'global' ? 'Đang đọc tóm tắt các cộng đồng…' : 'Đang lập kế hoạch truy vấn trên đồ thị…';
+
   const res = await api('/api/ask', { question, params: linked.params });
-  clearInterval(tick);
   Object.assign(turn, res);
   if (!res.ok) {
-    body.replaceChildren(errorBox(res.stage === 'model' ? 'Mô hình không phản hồi' : 'Chưa trả lời được', res.message), ...notes(res.notes));
+    finish(errorBox(res.stage === 'model' ? 'Mô hình không phản hồi' : 'Chưa trả lời được', res.message), notes(res.notes), actions(turn));
     if (res.stage === 'model') refreshStatus();
-    return done();
+    return;
   }
-  meta.append(h('i', { class: 'sep' }), h('span', { class: 'timer' }, `${dec(res.seconds, 1)} giây`));
-  body.replaceChildren(renderAnswer(turn), ...notes(res.notes), renderActions(turn));
+  const answer = renderAnswer(turn);
+  finish(reasoning(turn, `Cách tìm ra câu trả lời · ${ROUTE_VI[turn.route] || 'truy vấn đồ thị'} · ${dec(res.seconds, 1)} giây`),
+    answer, notes(res.notes), actions(turn, answer));
   if (turn.graph && turn.graph.edges.length) showAnswerGraph(turn);
-  done();
-
-  function done() { S.busy = false; autosize(); }
 }
 
 const errorBox = (title, message) => h('div', { class: 'error' }, h('strong', {}, title + '. '), message || '');
 const notes = list => (list || []).map(n => h('p', { class: 'note' }, n));
 
+// "How the answer was found": the pipeline's steps, collapsed into one line above the answer.
+function reasoning(r, summary) {
+  const panel = h('div', { class: 'reason-panel', hidden: true }, renderSteps(r));
+  const head = h('button', { type: 'button', class: 'reason-head', 'aria-expanded': 'false' }, h('span', { class: 'text' }, summary), svg(ICON.chevron));
+  head.addEventListener('click', () => {
+    const open = head.getAttribute('aria-expanded') === 'true';
+    head.setAttribute('aria-expanded', String(!open)); panel.hidden = open;
+  });
+  return h('div', { class: 'reason' }, head, panel);
+}
+
+// Icon row under an answer: copy, ask again, open the answer's subgraph.
+function actions(turn, answer) {
+  const row = h('div', { class: 'msg-actions' });
+  if (answer) {
+    const copy = h('button', { type: 'button', class: 'act', title: 'Sao chép câu trả lời', 'aria-label': 'Sao chép câu trả lời', html: ICON.copy });
+    copy.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(answer.innerText.trim());
+      copy.innerHTML = ICON.check; setTimeout(() => { copy.innerHTML = ICON.copy; }, 1400);
+    });
+    row.append(copy);
+  }
+  row.append(h('button', { type: 'button', class: 'act', title: 'Hỏi lại', 'aria-label': 'Hỏi lại câu này', html: ICON.retry, onclick: () => submit(turn.question) }));
+  if (turn.graph && turn.graph.edges.length)
+    row.append(h('button', { type: 'button', class: 'act', title: 'Xem đồ thị con của câu trả lời', html: ICON.graph, onclick: () => showAnswerGraph(turn) }, 'Đồ thị con'));
+  return row;
+}
+
 function renderAnswer(r) {
   const box = h('div', { class: 'answer' });
   if (r.route === 'compound')
-    return h('div', {}, (r.parts || []).map(p => h('section', { class: 'part' }, h('h3', { class: 'part-q' }, p.question),
-      p.ok ? [renderAnswer(p), renderActions(p)] : errorBox('Chưa trả lời được', p.message))));
+    return h('div', { class: 'answer' }, (r.parts || []).map(p => h('section', { class: 'part' }, h('h3', { class: 'part-q' }, p.question),
+      p.ok ? [reasoning(p, 'Cách tìm ra phần này'), renderAnswer(p)] : errorBox('Chưa trả lời được', p.message))));
   if (r.route === 'global') {
     // GraphRAG global search: the model writes only from the community summaries listed below and cites them.
     box.insertAdjacentHTML('beforeend', md(r.answer || ''));
@@ -434,18 +494,6 @@ function renderTool(r, box) {
       box.insertAdjacentHTML('beforeend', md(r.answer));
   }
   return box;
-}
-
-function renderActions(r) {
-  const steps = renderSteps(r);
-  const toggle = h('button', { type: 'button', class: 'ghost', 'aria-expanded': 'false' }, 'Cách tìm ra câu trả lời');
-  toggle.addEventListener('click', () => {
-    const open = toggle.getAttribute('aria-expanded') === 'true';
-    toggle.setAttribute('aria-expanded', String(!open)); steps.hidden = open;
-  });
-  steps.hidden = true;
-  const graphBtn = r.graph && r.graph.edges.length ? h('button', { type: 'button', class: 'ghost', onclick: () => showAnswerGraph(r) }, 'Xem đồ thị con') : null;
-  return h('div', {}, h('div', { class: 'actions' }, toggle, graphBtn), steps);
 }
 
 function renderSteps(r) {
@@ -599,12 +647,13 @@ search.addEventListener('mousedown', e => { if (e.target === search) closeSearch
 $('#searchOpen').addEventListener('click', openSearch);
 addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
-  if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else $('#view-ask').dataset.canvas = 'closed'; }
+  if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else if (!wide.matches) $('#view-ask').dataset.canvas = 'closed'; }
 });
 
 // ------------------------------------------------------------------ start
 route();
 $('#intro').classList.add('reveal');
 autosize();
+if (wide.matches) openCanvas();
 refreshStatus().then(() => showConstellation());
 input.focus();

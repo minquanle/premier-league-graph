@@ -56,13 +56,14 @@ Return JSON only: {"chains":[{"from":"<param>","hops":["<hop>",...]}],"output":"
 - Each hop moves from the current entities to related entities. The hop's input type must match the
   current type (start type = the parameter's type). At most 3 hops per chain.
 - One chain: the answers are the entities reached at the end.
-- Two chains: the answers are entities reached by BOTH chains (e.g. "teammates of both A and B",
-  "players of both club X and club Y"). Both chains must end on the same type.
+- Two or three chains: the answers are entities reached by ALL chains (e.g. "teammates of both A and B",
+  "players of clubs X, Y and Z"), one chain per named entity. All chains must end on the same type.
 - output "count" when the question asks how many / bao nhiêu / đếm / số lượng; otherwise "list".
 - Read the relation direction carefully: "HLV của cầu thủ" = coaches_of_player; "cầu thủ của HLV" = players_coached;
   "người đại diện của X" = agents_of; "X đại diện cho ai" = clients_of_agent;
   "ai chỉ trích X" / "X bị ai chỉ trích" = critics_of; "X chỉ trích ai" = criticized_targets;
   "học trò của X" = players_coached (X is the coach).
+- Year or date conditions ("sau năm 2020", "năm 2019") are applied by the program: plan as if they were absent.
 - If no hop sequence fits, return {"chains":[],"output":"unsupported"}.
 Hop catalogue (name: input -> output: meaning):
 ''' + '\n'.join(f'{n}: {h[2]} -> {h[3]}: {h[4]}' for n, h in HOPS.items())
@@ -93,8 +94,8 @@ def check(plan, types):
     if not isinstance(plan, dict) or plan.get('output') not in ('list', 'count'):
         raise ValueError('output must be "list" or "count"')
     chains = plan.get('chains')
-    if not isinstance(chains, list) or not 1 <= len(chains) <= 2:
-        raise ValueError('use one chain, or two chains for an intersection')
+    if not isinstance(chains, list) or not 1 <= len(chains) <= 3:
+        raise ValueError('use one chain, or two or three chains for an intersection')
     ends = []
     for chain in chains:
         start, hops = chain.get('from'), chain.get('hops')
@@ -111,47 +112,78 @@ def check(plan, types):
             current = HOPS[hop][3]
         ends.append(current)
     if len(set(ends)) != 1:
-        raise ValueError('two chains must end on the same type')
-    if len(chains) == 2 and chains[0]['from'] == chains[1]['from']:
-        raise ValueError('the two chains of an intersection must start from different parameters')
+        raise ValueError('all chains must end on the same type')
+    if len({c['from'] for c in chains}) != len(chains):
+        raise ValueError('the chains of an intersection must start from different parameters')
     return ends[0]
 
 
-def _edge(hop):
+def _edge(hop, var=''):
     rel, direction = HOPS[hop][0], HOPS[hop][1]
-    return {'out': f'-[:{rel}]->', 'in': f'<-[:{rel}]-', 'any': f'-[:{rel}]-'}[direction]
+    return {'out': f'-[{var}:{rel}]->', 'in': f'<-[{var}:{rel}]-', 'any': f'-[{var}:{rel}]-'}[direction]
 
 
-def compile_plan(plan, types, limit=10):
+# Relations extracted from news carry the publication dates of their first and last supporting article.
+# Derived ones (teammates, player-coach, transfer flow) only carry durations, so they cannot be filtered by year.
+DATED = {'PLAYS_FOR', 'MANAGES', 'TRANSFERRED_TO', 'LOANED_TO', 'EXTENDED_CONTRACT_WITH', 'NEGOTIATES_TO_SIGN',
+         'APPOINTED_MANAGER_OF', 'DISMISSED_MANAGER', 'RESIGNED_FROM', 'REPRESENTS', 'CRITICIZES', 'CONFLICTS_WITH'}
+
+
+def dated(plan):
+    """True when a year condition can be applied: at least one hop is a relation with article dates."""
+    return any(HOPS[h][0] in DATED for c in plan['chains'] for h in c['hops'])
+
+
+def year_params(years):
+    """(from, to) years, either open -> ISO bounds compared with the stored 'YYYY-MM-DD' publication dates."""
+    start, end = years
+    return {'year_from': f'{start or 0:04d}-01-01', 'year_to': f'{end or 9999:04d}-12-31'}
+
+
+def _year_where(variables):
+    # The relation was reported in at least one article inside the range: [first, last] overlaps it.
+    return (' WHERE ' + ' AND '.join(f'{v}.last_publication >= $year_from AND {v}.first_publication <= $year_to'
+                                     for v in variables)) if variables else ''
+
+
+def compile_plan(plan, types, limit=10, years=None):
     """Plan -> one read-only Cypher query, in the same style as the reference queries (LIMIT 10 by default,
-    as in the benchmarks; the app passes the number of results the user asked for)."""
+    as in the benchmarks; the app passes the number of results the user asked for). With `years`, every dated
+    hop must have been reported within them (parameters from year_params)."""
     limit = max(1, min(int(limit), 100))
     answer_type = check(plan, types)
-    patterns = []
+    patterns, variables = [], []
     for c, chain in enumerate(plan['chains']):
         text = f"(:{types[chain['from']]} {{canonical_name: ${chain['from']}}})"
         for h, hop in enumerate(chain['hops']):
             last = h == len(chain['hops']) - 1
             node = 'ans' if last else f'c{c}n{h}'
             label = HOPS[hop][3]
+            var = f'r{c}_{h}' if years and HOPS[hop][0] in DATED else ''
+            if var:
+                variables.append(var)
             # The shared answer node is labelled once, in the first chain.
-            text += _edge(hop) + (f'({node}:{label})' if not (last and c > 0) else f'({node})')
+            text += _edge(hop, var) + (f'({node}:{label})' if not (last and c > 0) else f'({node})')
         patterns.append(text)
-    match = 'MATCH ' + ', '.join(patterns)
+    match = 'MATCH ' + ', '.join(patterns) + _year_where(variables)
     if plan['output'] == 'count':
         return match + ' RETURN count(DISTINCT ans) AS count LIMIT 10', answer_type
     return match + f' RETURN DISTINCT ans.canonical_name AS name ORDER BY name LIMIT {limit}', answer_type
 
 
-def trace(graph, plan, params, types):
+def trace(graph, plan, params, types, years=None):
     """Distinct entities reached after each hop of each chain, for showing the reasoning steps."""
     steps = []
+    bounds = year_params(years) if years else {}
     for chain in plan['chains']:
-        text = f"(:{types[chain['from']]} {{canonical_name: ${chain['from']}}})"
+        text, variables = f"(:{types[chain['from']]} {{canonical_name: ${chain['from']}}})", []
         for h, hop in enumerate(chain['hops']):
-            text += _edge(hop) + f'(n{h}:{HOPS[hop][3]})'
-            rows = graph.run(f'MATCH {text} RETURN count(DISTINCT n{h}) AS count, '
-                             f'collect(DISTINCT n{h}.canonical_name)[..5] AS sample', params)
+            var = f'r{h}' if years and HOPS[hop][0] in DATED else ''
+            if var:
+                variables.append(var)
+            text += _edge(hop, var) + f'(n{h}:{HOPS[hop][3]})'
+            rows = graph.run(f'MATCH {text}{_year_where(variables)} RETURN count(DISTINCT n{h}) AS count, '
+                             f'collect(DISTINCT n{h}.canonical_name)[..5] AS sample', {**params, **bounds})
             steps.append({'from': chain['from'], 'hop': hop, 'meaning': HOPS[hop][4], **rows[0]})
     return steps
 
@@ -223,7 +255,7 @@ def plan_schema(types):
                             'hops': {'type': 'array', 'minItems': 1, 'maxItems': MAX_HOPS,
                                      'items': {'type': 'string', 'enum': sorted(HOPS)}}}}
     return {'type': 'object', 'additionalProperties': False, 'required': ['chains', 'output'],
-            'properties': {'chains': {'type': 'array', 'minItems': 0, 'maxItems': 2, 'items': chain},
+            'properties': {'chains': {'type': 'array', 'minItems': 0, 'maxItems': 3, 'items': chain},
                            'output': {'type': 'string', 'enum': ['list', 'count', 'unsupported']}}}
 
 
@@ -345,7 +377,7 @@ def _try_plan(response, types):
         return None, str(error)[:300], False
 
 
-def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_tokens=6144, limit=10):
+def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_tokens=6144, limit=10, years=None):
     """Fast planner -> deterministic checks -> one thinking re-plan only when a check fires.
 
     Measured on the benchmarks: extra votes never changed an answer (wrong plans were unanimous),
@@ -359,9 +391,11 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     schema = plan_schema(types)
     roles = verify.effective_roles(graph, [v for key, v in params.items() if types[key] == 'Person'])
 
+    bounds = year_params(years) if years else {}
+
     def assess(plan):
-        cypher, _ = compile_plan(plan, types, limit)
-        rows = graph.run(cypher, params)
+        cypher, _ = compile_plan(plan, types, limit, years)
+        rows = graph.run(cypher, {**params, **bounds})
         return rows, verify.check_plan(plan, question, params, types, roles, HOPS, rows)
 
     first = client.complete(msgs, schema=schema, temperature=0, seed=42)
@@ -373,6 +407,8 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     fast = {'plan': plan, 'problems': problems, 'unsupported': unsupported}
     escalated = False
     if escalate and (problems or error):
+        from .progress import report
+        report('rethinking')
         escalated = True
         feedback = ('Your plan was ' + first['content'].strip() + '\nAutomatic checks found possible problems:\n- '
                     + '\n- '.join(problems) + '\nRe-read the question and the hop catalogue. Return the corrected JSON plan, '
@@ -394,7 +430,7 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     info = {'attempts': attempts, 'escalated': escalated, 'thinking': escalated, 'fast': fast, 'checks': problems}
     if plan is None:
         return {'ok': False, 'unsupported': unsupported, **info}
-    cypher, answer_type = compile_plan(plan, types, limit)
+    cypher, answer_type = compile_plan(plan, types, limit, years)
     return {'ok': True, 'plan': plan, 'query': cypher, 'rows': rows, 'answer_type': answer_type,
             'provenance': provenance(plan, types), **info}
 

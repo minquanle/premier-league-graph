@@ -21,6 +21,8 @@ Với chân dung, outgoing=true nghĩa là nhân vật đang hỏi là đầu qu
 Mỗi nhận định từ dữ liệu phải gắn mã dòng [R1], [R2]... đúng dòng cung cấp thông tin.
 Chỉ dùng mã có trong CONTEXT. Không tự viết URL, mã nguồn khác, ngày, tên hoặc số liệu chưa được cung cấp.
 Nếu dữ liệu rỗng, nói chưa tìm thấy trong kho dữ liệu; không kết luận sự việc chưa từng xảy ra.
+Nếu present_tense_question=true: không viết "hiện đang", "hiện tại", "hiện nay", "bây giờ", "đang thi đấu/dẫn dắt";
+chỉ nói các quan hệ đã được ghi nhận trong dữ liệu.
 Nếu người dùng xin giải thích bằng chứng, trình bày mối liên hệ và câu trích có sẵn, không bịa lý do.
 Các câu gợi ý là câu hỏi tiếp theo ngắn, liên quan ngữ cảnh, tối đa 2 câu; không khẳng định sự kiện mới.
 Trả JSON {"answer":"câu trả lời tiếng Việt có [R...]", "followups":["câu hỏi", "câu hỏi"]}.
@@ -88,7 +90,18 @@ def _citations(text, facts):
             return f'[{indices[url]}]({url})'
         return ''  # inferred/aggregate rows are explained by their graph trace, not a fabricated article
     text = re.sub(r'[ \t]+', ' ', re.sub(r'\[(R\d+)\]', replace, text))
-    return re.sub(r' +([,.;:!?])', r'\1', text).strip(), sources
+    return _tidy(text), sources
+
+
+def _tidy(text):
+    """Punctuation left behind where row codes without an article link were removed:
+    "Kenny Dalglish [R6], [R7], [R8]" -> "Kenny Dalglish,,," must read "Kenny Dalglish,"."""
+    text = re.sub(r' +([,.;:!?])', r'\1', text)
+    text = re.sub(r'(?:,\s*){2,}', ', ', text)          # runs of commas
+    text = re.sub(r',\s*([.;:!?])', r'\1', text)         # a comma right before the end of a sentence
+    text = re.sub(r'(^|\n)\s*,\s*', r'\1', text)         # a line that now starts with a comma
+    text = re.sub(r',\s*(\n|$)', r'.\1', text)           # ...or ends with one
+    return re.sub(r' {2,}', ' ', text).strip()
 
 
 def fallback(result):
@@ -149,7 +162,26 @@ def fallback(result):
     return answer, [{'id': i+1, **s} for i, s in enumerate(urls[:6])]
 
 
+PRESENT_CLAIM = re.compile(r'\bhiện (đang|tại|nay|giờ)\b|\bbây giờ\b|\bđang (thi đấu|chơi|dẫn dắt|huấn luyện|làm việc|khoác áo)\b', re.I)
+PRESENT_NOTE = 'Đồ thị lưu quan hệ đã được báo chí ghi nhận theo thời gian, không phải trạng thái hiện tại.'
+
+
+def _caveats(result, out):
+    """Caveats go inside the answer itself (the chat view shows no separate notes): a "currently" question,
+    and a year filter that works on article dates."""
+    for note in ([PRESENT_NOTE] if result.get('present') else []) + ([result['year_note']] if result.get('year_note') else []):
+        if note not in out['answer']:
+            out['answer'] += f'\n\n_{note}_'
+    return out
+
+
 def compose(client, question, result, memory, recent):
+    from .progress import report
+    report('writing')
+    return _caveats(result, _compose(client, question, result, memory, recent))
+
+
+def _compose(client, question, result, memory, recent):
     facts = facts_for(result)
     if not facts:
         answer, sources = fallback(result)
@@ -162,7 +194,7 @@ def compose(client, question, result, memory, recent):
         facts.append({'row_id': 'R0', 'data': {'total': context['total'], 'shown': context['shown']}, 'sources': [], 'kind': 'aggregate'})
     preference = memory.get('style', 'normal')
     payload = {'question': question, 'standalone_question': result.get('resolved_question') or result.get('question'),
-               'style': preference,
+               'style': preference, 'present_tense_question': bool(result.get('present')),
                'recent_conversation': [{'question': t['question'], 'answer': t['result'].get('answer', '')[:450]} for t in recent[-3:]],
                'CONTEXT': context}
     try:
@@ -178,6 +210,8 @@ def compose(client, question, result, memory, recent):
                 obj = json.loads(response['content'])
                 if not isinstance(obj.get('answer'), str) or not obj['answer'].strip():
                     raise ValueError('Empty prose')
+                if result.get('present') and PRESENT_CLAIM.search(obj['answer']):
+                    raise ValueError('Không khẳng định trạng thái hiện tại; chỉ nêu quan hệ đã được ghi nhận')
                 _citations(obj['answer'], facts)
                 break
             except (ValueError, TypeError, KeyError) as error:

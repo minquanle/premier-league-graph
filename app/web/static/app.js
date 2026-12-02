@@ -417,19 +417,35 @@ async function openEntity(name) {
 
 // ------------------------------------------------------------------ asking (chat thread)
 const input = $('#question');
-function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; $('#send').disabled = S.busy || !input.value.trim(); }
+function autosize() {
+  input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  // While an answer is coming, the send button is the stop button.
+  const send = $('#send');
+  send.classList.toggle('stop', S.busy);
+  send.setAttribute('aria-label', S.busy ? 'Dừng chờ câu trả lời' : 'Gửi câu hỏi');
+  send.title = S.busy ? 'Dừng' : '';
+  send.innerHTML = S.busy ? ICON.stop : ICON.send;
+  send.disabled = !S.busy && !input.value.trim();
+}
 input.addEventListener('input', autosize);
 input.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) $('#composer').requestSubmit(); }
 });
-$('#composer').addEventListener('submit', e => { e.preventDefault(); submit(input.value); });
+$('#composer').addEventListener('submit', e => {
+  e.preventDefault();
+  if (S.busy) { if (S.abort) S.abort.abort(); return; }
+  submit(input.value);
+});
 
 const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước',
+  compare: 'So sánh bằng phép đếm trên đồ thị', why: 'Tra quan hệ và bài báo nguồn',
   global: 'Câu hỏi toàn mạng: tóm tắt cộng đồng (GraphRAG)', compound: 'Câu hỏi ghép: trả lời từng phần' };
 const CHECKS = [['V1', 'Dùng đủ thực thể'], ['V2', 'Vai trò khớp'], ['V3', 'Có quan hệ được hỏi'], ['V5', 'Đúng loại đáp án'], ['V4', 'Có kết quả']];
 
 const svg = markup => { const t = document.createElement('template'); t.innerHTML = markup.trim(); return t.content.firstChild; };
 const ICON = {
+  send: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5"/></svg>',
+  stop: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5"/></svg>',
   chevron: '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5.5 4.5 4.5L8 14.5"/></svg>',
   copy: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>',
   check: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg>',
@@ -445,6 +461,32 @@ const CONVERSATION_CONTROLS = ['newConversation', 'newConversationMini'];
 const explained = r => Boolean(r.plan || r.tool || (r.communities || []).length);
 const reasonSummary = r => ['Cách tìm ra câu trả lời', ROUTE_VI[r.route], r.seconds != null ? `${dec(r.seconds, 1)} giây` : null].filter(Boolean).join(' · ');
 
+// The answer, preceded by one event per stage as the server reaches it (newline-delimited JSON).
+async function askStream(body, onStage, signal) {
+  const res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal });
+  if (!res.ok || !res.body) return api('/api/ask', body);
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.stage) onStage(event);
+      if (event.result) {
+        const r = event.result;
+        if (event.status === 200) return r;
+        return { ok: false, ...r, message: r.message || (typeof r.detail === 'string' ? r.detail : 'Yêu cầu chưa hợp lệ, bạn thử lại nhé.') };
+      }
+    }
+    if (done) return { ok: false, message: 'Kết nối tới máy chủ bị ngắt giữa chừng.' };
+  }
+}
+
 async function submit(raw) {
   await S.ready;
   const question = (raw || '').trim();
@@ -455,17 +497,31 @@ async function submit(raw) {
   setEmpty(false);
   const turn = { question };
 
-  // While the assistant works: a progress rule, what it is doing and a timer.
+  // While the assistant works: a progress rule, the stage the server reports and a timer.
   const timer = h('span', { class: 'timer' }, '0,0 giây');
+  const stage = h('span', {}, 'Mình đang xem lại ngữ cảnh và tìm thông tin…');
   const ai = h('div', { class: 'msg-ai' }, h('div', { class: 'thinking', role: 'status' },
-    h('div', { class: 'progress' }), h('div', { class: 'thinking-line' }, h('span', {}, 'Mình đang xem lại ngữ cảnh và tìm thông tin…'), timer)));
+    h('div', { class: 'progress' }), h('div', { class: 'thinking-line' }, stage, timer)));
   const el = h('article', { class: 'turn' }, h('div', { class: 'msg-user' }, h('div', { class: 'bubble' }, question)), ai);
   $('#turns').append(el);
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const t0 = performance.now();
   const tick = setInterval(() => { timer.textContent = dec((performance.now() - t0) / 1000, 1) + ' giây'; }, 100);
 
-  const res = await api('/api/ask', { question, conversation_id: S.conversation });
+  S.abort = new AbortController();
+  autosize();
+  let res;
+  try {
+    res = await askStream({ question, conversation_id: S.conversation }, e => { stage.textContent = e.label; }, S.abort.signal);
+  } catch (error) {
+    clearInterval(tick);
+    if (error.name !== 'AbortError') res = { ok: false, message: 'Không kết nối được máy chủ ứng dụng.' };
+    else {
+      ai.replaceChildren(h('p', { class: 'stopped' }, 'Đã dừng chờ. Câu hỏi vẫn được xử lý xong và lưu vào cuộc trò chuyện, mở lại cuộc trò chuyện để xem câu trả lời.'),
+        actions(turn));
+      return done();
+    }
+  }
   clearInterval(tick);
   Object.assign(turn, res);
   if (res.model_unavailable) refreshStatus();
@@ -481,7 +537,7 @@ async function submit(raw) {
   await listConversations();
   done();
 
-  function done() { S.busy = false; autosize(); for (const id of CONVERSATION_CONTROLS) $('#' + id).disabled = false; input.focus(); }
+  function done() { S.busy = false; S.abort = null; autosize(); for (const id of CONVERSATION_CONTROLS) $('#' + id).disabled = false; input.focus(); }
 }
 
 const errorBox = (title, message) => h('div', { class: 'error' }, h('strong', {}, title + '. '), message || '');
@@ -643,8 +699,13 @@ function renderSteps(r) {
     step('Truy vấn Cypher được biên dịch từ kế hoạch', h('div', { class: 'code' }, h('pre', {}, r.query || ''), copy),
       h('p', { style: 'margin-top:8px;color:var(--ink-3);font-size:13px' }, `${r.model_calls} lần gọi mô hình${r.thinking ? ', có chế độ suy nghĩ' : ''}${r.seconds != null ? ` · ${dec(r.seconds, 1)} giây` : ''}.`));
   }
+  if ((r.timings || []).length)
+    step('Thời gian xử lý', h('p', {}, r.timings.filter(t => t.seconds >= 0.1)
+      .map(t => `${STAGE_SHORT[t.stage] || t.stage} ${dec(t.seconds, 1)} giây`).join(' · ') + '.'));
   return h('ol', { class: 'steps' }, items);
 }
+const STAGE_SHORT = { context: 'Đọc ngữ cảnh', linking: 'Nhận diện tên', planning: 'Lập kế hoạch', rethinking: 'Suy nghĩ lại',
+  analytics: 'Tính toán', communities: 'Đọc tóm tắt cộng đồng', evidence: 'Lấy bằng chứng', writing: 'Viết câu trả lời' };
 
 // ------------------------------------------------------------------ overview
 const ALGO_VI = { louvain: 'Louvain', leiden: 'Leiden', label_propagation: 'Label propagation' };

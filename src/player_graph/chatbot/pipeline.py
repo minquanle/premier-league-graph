@@ -7,15 +7,41 @@ the answer rows bound to their news evidence, and the edges to draw.
 import re
 
 from . import agent, communities, portrait
+from .progress import report
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
 from .linking import link
+from .narrative import PRESENT_NOTE
 from .query import fold
 
 ANALYTICS_CUES = ('pagerank', 'xep hang', 'trung tam', 'anh huong', 'quan trong nhat', 'hat nhan', 'loi cua mang',
                   'loi mang', 'cot loi', 'cong dong', 'thuoc nhom', 'nhom nao', 'noi voi nhau', 'ket noi voi',
                   'duong di', 'qua nhung ai', 'nhieu cau thu nhat', 'k-core', 'k core')
-PRESENT_CUES = ('hien tai', 'dang thi dau', 'dang dan dat', 'bay gio')
+PRESENT_CUES = ('hien tai', 'hien dang', 'hien nay', 'hien gio', 'bay gio', 'luc nay', 'mua nay',
+                'dang thi dau', 'dang dan dat', 'dang choi', 'dang khoac ao', 'dang lam', 'dang huan luyen')
+
+# Unaccented Vietnamese ("nhung ai tung dan dat Chelsea") makes the 4B planner confuse relations. When a whole
+# question carries no accents, the usual question and relation words get theirs back; lowercase words only,
+# so names are never touched.
+ACCENTS = {
+    'huan luyen vien': 'huấn luyện viên', 'nguoi dai dien': 'người đại diện', 'chuyen nhuong': 'chuyển nhượng',
+    'cau lac bo': 'câu lạc bộ', 'nhung ai': 'những ai', 'dan dat': 'dẫn dắt', 'huan luyen': 'huấn luyện',
+    'thi dau': 'thi đấu', 'choi cho': 'chơi cho', 'bo nhiem': 'bổ nhiệm', 'sa thai': 'sa thải', 'chuyen den': 'chuyển đến',
+    'chuyen toi': 'chuyển tới', 'cho muon': 'cho mượn', 'chi trich': 'chỉ trích', 'dong doi': 'đồng đội',
+    'dai dien': 'đại diện', 'cau thu': 'cầu thủ', 'bao nhieu': 'bao nhiêu', 'tu chuc': 'từ chức', 'gia han': 'gia hạn',
+    'hop dong': 'hợp đồng', 'dam phan': 'đàm phán', 'hoc tro': 'học trò', 'xung dot': 'xung đột', 'mau thuan': 'mâu thuẫn',
+    'nhung': 'những', 'tung': 'từng', 'cua': 'của', 'nao': 'nào', 'duoc': 'được', 'voi': 'với', 'lan': 'lẫn', 'va': 'và',
+}
+ACCENT_CUES = ('dan dat', 'huan luyen', 'thi dau', 'choi cho', 'nhung ai', 'cau thu', 'bao nhieu', 'dong doi', 'chi trich',
+               'tung', 'bo nhiem', 'sa thai', 'chuyen', 'dai dien', 'hoc tro', 'cho muon')
+
+
+def restore_accents(question):
+    if fold(question) != question.lower() or not any(re.search(rf'\b{c}\b', question) for c in ACCENT_CUES):
+        return question
+    for plain in sorted(ACCENTS, key=len, reverse=True):
+        question = re.sub(rf'(?<!\w){plain}(?!\w)', ACCENTS[plain], question)
+    return question
 
 
 DEFAULT_LIMIT, MAX_LIMIT = 20, 100
@@ -48,6 +74,210 @@ def split_compound(question):
     head = question[:found[0].start()].strip() or 'Kể tên'
     tail = question[found[-1].end():].strip()
     return [' '.join(x for x in (head, question[m.start():m.end()], tail) if x) for m in found]
+
+
+def split_questions(question):
+    """'A? B?' -> ['A?', 'B?'] when a message holds several questions, each of at least three words."""
+    parts = [p.strip() for p in re.split(r'(?<=[?？])\s+', question.strip()) if p.strip()]
+    if len(parts) < 2 or any(len(fold(p).split()) < 3 for p in parts):
+        return None
+    return parts[:4]
+
+
+# Shapes of question the planner has no operation for. Answering them with a plan that ignores
+# the condition gives a confident wrong answer (a full list for "after 2020", a count for "who has more").
+COMPARE = re.compile(r'\bso sanh\b|\bhon\b.*\b(?:hay|so voi|ai|doi nao|nguoi nao|ben nao|clb nao)\b'
+                     r'|\b(?:hay|so voi|ai|doi nao|nguoi nao|ben nao|clb nao)\b.*\bhon\b')
+YEAR_RANGE = re.compile(r'\b((?:19|20)\d{2})\s*(?:[-–]|den)\s*((?:19|20)\d{2})\b')
+YEAR = re.compile(r'\b(?:sau|truoc|tu|den|trong|vao|giai doan|mua(?: giai)?|thoi gian)\s+(?:nam\s+)?((?:19|20)\d{2})\b'
+                  r'|\bnam\s+((?:19|20)\d{2})\b')
+
+
+def is_comparison(question, params):
+    """Two named entities weighed against each other: "A hay B có nhiều đồng đội hơn?", "so sánh A và B"."""
+    return len(params or {}) >= 2 and bool(COMPARE.search(fold(question)))
+
+
+def year_filter(question):
+    """The year range a question restricts itself to, or None: "sau năm 2020" -> (2021, None)."""
+    q = fold(question)
+    span = YEAR_RANGE.search(q)  # searched first: "giai đoạn 2016-2020" also starts like a single year
+    if span:
+        return int(span.group(1)), int(span.group(2))
+    m = YEAR.search(q)
+    if not m:
+        return None
+    year = int(m.group(1) or m.group(2))
+    word = q[m.start():m.end()].split()[0]
+    return {'sau': (year + 1, None), 'tu': (year, None), 'truoc': (None, year - 1), 'den': (None, year)}.get(word, (year, year))
+
+
+def year_label(years):
+    start, end = years
+    if start and end:
+        return f'năm {start}' if start == end else f'{start}–{end}'
+    return f'từ {start}' if start else f'đến hết {end}'
+
+
+UNSUPPORTED = {
+    'compare': ('Mình chưa so sánh được hai bên theo tiêu chí này. Mình so sánh được số đồng đội, số CLB từng thi đấu '
+                'hoặc dẫn dắt, số HLV, số học trò, và với CLB là số cầu thủ, số HLV, số cầu thủ chuyển đến. '
+                'Ví dụ: “{a} hay {b} có nhiều đồng đội hơn?”.'),
+    'compare_mixed': 'Mình chỉ so sánh được hai người với nhau hoặc hai CLB với nhau.',
+    'year': ('Mình chưa lọc được câu hỏi này theo năm: quan hệ đồng đội, HLV–cầu thủ và dòng chuyển nhượng được suy ra '
+             'từ Wikidata, không gắn với năm cụ thể. Bạn có thể hỏi lại không kèm năm.'),
+}
+
+# What to count for a comparison, from the words of the question: (needs all, needs any, hop, noun).
+COMPARE_PERSON = [
+    ((), ('dong doi',), 'teammates', 'đồng đội'),
+    ((), ('hoc tro', 'cau thu da huan luyen', 'cau thu da dan dat'), 'players_coached', 'học trò'),
+    (('clb',), ('dan dat', 'huan luyen', 'lam hlv'), 'clubs_managed', 'CLB từng dẫn dắt'),
+    (('cau lac bo',), ('dan dat', 'huan luyen', 'lam hlv'), 'clubs_managed', 'CLB từng dẫn dắt'),
+    ((), ('hlv', 'huan luyen vien'), 'coaches_of_player', 'HLV từng huấn luyện'),
+    ((), ('clb', 'cau lac bo', 'doi bong'), 'clubs_played_for', 'CLB từng thi đấu'),
+]
+COMPARE_CLUB = [
+    ((), ('hlv', 'huan luyen vien', 'dan dat'), 'managers_of_club', 'HLV'),
+    ((), ('chieu mo', 'mua', 'chuyen nhuong', 'chuyen den'), 'players_transferred_in', 'cầu thủ chuyển đến'),
+    ((), ('cau thu', 'nguoi'), 'players_of_club', 'cầu thủ'),
+]
+
+
+def compare(graph, question, params, years, out):
+    """Count the same thing for each named entity and weigh them, without the model: "A hay B có nhiều X hơn?"."""
+    types = agent.param_types(graph, params)
+    keys = list(params)[:2]
+    if types[keys[0]] != types[keys[1]]:
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'compare', 'message': UNSUPPORTED['compare_mixed']}
+    q = fold(question)
+    table = COMPARE_CLUB if types[keys[0]] == 'Club' else COMPARE_PERSON
+    pick = next(((hop, noun) for every, some, hop, noun in table
+                 if all(w in q for w in every) and any(w in q for w in some)), None)
+    names = [params[k] for k in keys]
+    if pick is None:
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'compare',
+                'message': UNSUPPORTED['compare'].format(a=names[0], b=names[1])}
+    hop, noun = pick
+    if years and agent.HOPS[hop][0] not in agent.DATED:
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'year', 'message': UNSUPPORTED['year']}
+    bounds = agent.year_params(years) if years else {}
+    counts = []
+    for key in keys:
+        cypher, _ = agent.compile_plan({'chains': [{'from': key, 'hops': [hop]}], 'output': 'count'}, types, years=years)
+        counts.append(graph.run(cypher, {**params, **bounds})[0]['count'])
+    (a, b), (x, y) = names, counts
+    verdict = (f'Hai bên bằng nhau.' if x == y else
+               f'Như vậy **{a if x > y else b}** nhiều hơn {abs(x - y)}.')
+    source = ('được suy ra từ thời gian cùng CLB trên Wikidata' if agent.HOPS[hop][0] not in agent.DATED
+              else 'đếm từ các quan hệ đã được báo chí ghi nhận' + (f' ({year_label(years)})' if years else ''))
+    answer = f'Theo dữ liệu đang có, **{a}** có **{x}** {noun}, **{b}** có **{y}** {noun}. {verdict}\n\n_Số liệu {source}._'
+    rows = [{'name': n, 'count': c} for n, c in zip(names, counts)]
+    return {**out, 'ok': True, 'route': 'compare', 'rows': rows, 'answer': answer, 'edges': [],
+            'compare': {'hop': hop, 'noun': noun},
+            'packets': [{'row_id': f'R{i + 1}', 'data': r, 'sources': [], 'provenance_kind': 'aggregate'} for i, r in enumerate(rows)]}
+
+
+# What the graph does not hold, so such questions get a plain answer at once instead of a model call and a dead end.
+NOT_STORED = [
+    (r'sinh nam|nam sinh|bao nhieu tuoi|\btuoi\b|quoc tich|nguoi nuoc nao|vi tri thi dau|choi o vi tri|chieu cao|can nang',
+     'tiểu sử như năm sinh, tuổi, quốc tịch hay vị trí thi đấu'),
+    (r'bao nhieu ban|ban thang|ghi ban|kien tao|so tran|ra san|the do|the vang|thong ke|phong do',
+     'thống kê thi đấu như bàn thắng, kiến tạo hay số trận'),
+    (r'vo dich|ty so|ket qua tran|bang xep hang|xep thu|danh hieu|\bcup\b',
+     'kết quả trận đấu, danh hiệu hay bảng xếp hạng'),
+    (r'bao nhieu tien|phi chuyen nhuong|gia tri chuyen nhuong|muc luong|\bluong\b|trieu euro|trieu bang|trieu usd',
+     'số tiền chuyển nhượng hay tiền lương'),
+]
+FOOTBALL = re.compile(r'\b(bong da|cau thu|hlv|huan luyen|clb|cau lac bo|doi bong|doi hinh|chuyen nhuong|dong doi|premier|'
+                      r'ngoai hang|tran dau|mua giai|giai dau|mang|pagerank|cong dong|hat nhan|k-core|hop dong|cho muon|'
+                      r'sa thai|bo nhiem|dan dat|thi dau|tien dao|thu mon|hau ve|tien ve|chi trich|nguoi dai dien|football|club|player|coach)\b')
+SCOPE = ('Mình trả lời về mạng quan hệ bóng đá Anh trong kho dữ liệu: cầu thủ từng thi đấu cho CLB nào, HLV nào dẫn dắt ai, '
+         'đồng đội, chuyển nhượng, ai chỉ trích ai, và các chỉ số mạng như PageRank hay cộng đồng.')
+
+
+def suggestions(graph, params):
+    """Two questions the graph can answer, about the entity just asked about when there is one."""
+    if params:
+        key, name = next(iter(params.items()))
+        if agent.param_types(graph, {key: name})[key] == 'Club':
+            return [f'Những ai từng dẫn dắt {name}?', f'Cầu thủ nào từng thi đấu cho {name}?']
+        return [f'{name} từng thi đấu cho những CLB nào?', f'Ai từng huấn luyện {name}?']
+    return ['Harry Kane từng thi đấu cho những CLB nào?', 'Ai có PageRank cao nhất trong mạng đồng đội?']
+
+
+def out_of_scope(graph, question, params, out):
+    """A plain, immediate answer for questions outside the graph, with questions that would work instead."""
+    q = fold(question)
+    if any(cue in q for cue in ANALYTICS_CUES) or communities.is_global(question, params):
+        return None
+    missing = next((label for pattern, label in NOT_STORED if re.search(pattern, q)), None)
+    if missing:
+        message = (f'Kho dữ liệu không lưu {missing}; mình chỉ có các quan hệ được báo chí ghi nhận '
+                   '(thi đấu cho, dẫn dắt, chuyển nhượng, chỉ trích…) và các quan hệ suy ra từ Wikidata.')
+    elif not params and not FOOTBALL.search(q):
+        message = 'Câu hỏi này nằm ngoài phạm vi của mình. ' + SCOPE
+    else:
+        return None
+    return {**out, 'ok': False, 'stage': 'out_of_scope', 'message': message + ' Bạn có thể thử một trong các câu dưới đây.',
+            'followups': suggestions(graph, params)}
+
+
+WHY = re.compile(r'\b(vi sao|tai sao|ly do|nguyen nhan|vi dau|why)\b')
+# Which relation a "why" question is about, from its verb; without one, any relation with articles.
+WHY_RELATIONS = [('sa thai', 'DISMISSED_MANAGER'), ('tu chuc', 'RESIGNED_FROM'), ('bo nhiem', 'APPOINTED_MANAGER_OF'),
+                 ('cho muon', 'LOANED_TO'), ('gia han', 'EXTENDED_CONTRACT_WITH'), ('chi trich', 'CRITICIZES'),
+                 ('xung dot', 'CONFLICTS_WITH'), ('mau thuan', 'CONFLICTS_WITH'), ('dam phan', 'NEGOTIATES_TO_SIGN'),
+                 ('chuyen', 'TRANSFERRED_TO'), ('mua', 'TRANSFERRED_TO'), ('ban', 'TRANSFERRED_TO'),
+                 ('dan dat', 'MANAGES'), ('huan luyen', 'MANAGES'), ('thi dau', 'PLAYS_FOR'), ('choi cho', 'PLAYS_FOR')]
+RELATION_VI = {'DISMISSED_MANAGER': 'sa thải', 'RESIGNED_FROM': 'từ chức tại', 'APPOINTED_MANAGER_OF': 'được bổ nhiệm dẫn dắt',
+               'LOANED_TO': 'được cho mượn tới', 'EXTENDED_CONTRACT_WITH': 'gia hạn hợp đồng với', 'CRITICIZES': 'chỉ trích',
+               'CONFLICTS_WITH': 'có xung đột với', 'NEGOTIATES_TO_SIGN': 'đàm phán chiêu mộ', 'TRANSFERRED_TO': 'chuyển tới',
+               'MANAGES': 'dẫn dắt', 'PLAYS_FOR': 'thi đấu cho', 'REPRESENTS': 'là người đại diện của'}
+
+
+def why(graph, question, params, out):
+    """Answer "why" from what the graph does hold: the relation, how many articles report it, and links to read.
+
+    The published graph keeps article links but not the reasons, so the model is not asked to explain:
+    it could only guess."""
+    q = fold(question)
+    names = list(params.values())
+    cued = [rel for cue, rel in WHY_RELATIONS if cue in q][:1]
+
+    def find(relations):
+        return graph.run('''MATCH (a:FootballEntity)-[r]-(b:FootballEntity)
+            WHERE a.canonical_name IN $names AND type(r) IN $relations AND (size($names) = 1 OR b.canonical_name IN $names)
+            WITH DISTINCT r
+            RETURN startNode(r).canonical_name AS subject, type(r) AS relation, endNode(r).canonical_name AS object,
+                   r.evidence_count AS articles, r.first_publication AS first, r.last_publication AS last,
+                   r.assertion_ids[..6] AS assertions
+            ORDER BY articles DESC LIMIT 3''', {'names': names, 'relations': relations})
+    # The verb's relation first; between two named entities, any reported relation if that one is absent.
+    rows = find(cued or sorted(agent.DATED)) if cued or len(names) > 1 else []
+    if not rows and len(names) > 1:
+        rows = find(sorted(agent.DATED))
+    if not rows:
+        return {**out, 'ok': True, 'route': 'why', 'rows': [], 'edges': [], 'answer_mode': 'grounded_narrative', 'answer':
+                'Mình chưa tìm thấy quan hệ nào như vậy trong kho dữ liệu, nên cũng không có bài báo để giải thích lý do.'}
+    sources, lines = [], []
+    for row in rows:
+        when = row['first'][:4] + ('' if row['first'][:4] == row['last'][:4] else '–' + row['last'][:4])
+        lines.append(f"**{row['subject']}** {RELATION_VI.get(row['relation'], row['relation'])} **{row['object']}** "
+                     f"({row['articles']} bài báo, {when})")
+        articles = graph.run('''UNWIND $ids AS aid
+            MATCH (:ExtractionAssertion {assertion_id: aid})-[:EVIDENCED_BY]->(a:SourceArticle)
+            RETURN DISTINCT a.title AS title, a.canonical_url AS url, a.published_at AS published
+            ORDER BY published LIMIT 4''', {'ids': row['assertions']})
+        for a in articles:
+            if a.get('url') and a['url'] not in [s['url'] for s in sources] and len(sources) < 5:
+                sources.append({'id': len(sources) + 1, 'url': a['url'], 'quote': a.get('title') or ''})
+    answer = ('Kho dữ liệu ghi nhận ' + '; '.join(lines) + ', nhưng chỉ lưu đường dẫn bài báo chứ không lưu nội dung '
+              'giải thích lý do, nên mình không tự suy đoán.')
+    answer += (' Bạn có thể đọc lý do trong các bài báo nguồn: ' + ', '.join(f"[{s['id']}]({s['url']})" for s in sources) + '.'
+               if sources else '')
+    return {**out, 'ok': True, 'route': 'why', 'rows': [{'name': r['object'], **r} for r in rows], 'sources': sources,
+            'answer': answer, 'edges': [(r['subject'], r['relation'], r['object']) for r in rows], 'answer_mode': 'grounded_narrative'}
 
 
 def route(question, params):
@@ -105,7 +335,7 @@ def _tool_edges(graph, name, rows):
 
 
 def ask(client, graph, question, params=None):
-    parts = split_compound(question) if params is None else None
+    parts = (split_compound(question) or split_questions(question)) if params is None else None
     if parts:
         # One plan returns one kind of answer: ask each part on its own and show them together.
         results = [(part, ask(client, graph, part)) for part in parts]
@@ -115,17 +345,37 @@ def ask(client, graph, question, params=None):
         return {'question': question, 'notes': [], 'ok': any(r['ok'] for _, r in results), 'route': 'compound',
                 'params': merged, 'parts': results,
                 'message': next((r.get('message') for _, r in results if not r['ok']), '')}
+    question = restore_accents(question)
     out = {'question': question, 'notes': []}
     if any(cue in fold(question) for cue in PRESENT_CUES):
-        out['notes'].append('Đồ thị lưu quan hệ đã được báo chí ghi nhận theo thời gian, không phải trạng thái hiện tại.')
+        out['notes'].append(PRESENT_NOTE)
+        out['present'] = True
+    report('linking')
     try:
-        params = params if params is not None else link(graph, question)
+        params = params if params is not None else link(graph, question, corrections=out.setdefault('corrections', []))
     except ValueError as error:
         return {**out, 'ok': False, 'stage': 'linking', 'message': str(error)}
     out['params'] = params
+    years = year_filter(question)
+    if years:
+        out['years'] = years
+        out['year_note'] = (f'Kết quả được lọc theo năm đăng của các bài báo ghi nhận quan hệ ({year_label(years)}), '
+                            'không hẳn là năm sự việc diễn ra.')
+        out['notes'].append(out['year_note'])
+    outside = out_of_scope(graph, question, params, out)
+    if outside:
+        return outside
+    if is_comparison(question, params):
+        return compare(graph, question, params, years, out)
+    if params and WHY.search(fold(question)):
+        return why(graph, question, params, out)
     out['route'] = route(question, params)
+    if years and out['route'] != 'planner':
+        # Community summaries and the network tools describe the whole period at once.
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'year', 'message': UNSUPPORTED['year']}
 
     if out['route'] == 'global':
+        report('communities')
         run = graph.run('MATCH (n:FootballEntity) RETURN n.dataset_id AS run LIMIT 1')[0]['run']
         summaries = communities.load(run)
         if summaries:
@@ -140,30 +390,38 @@ def ask(client, graph, question, params=None):
         out['notes'].append('Chưa có tóm tắt cộng đồng cho graph này; dùng công cụ phân tích.')
 
     if out['route'] == 'analytics':
+        report('analytics')
         try:
             name, args, _ = choose_tool(client, question, params)
             rows = tools(graph, name, args)
             return {**out, 'ok': True, 'tool': name, 'args': args, 'rows': rows,
                     'answer': _tool_answer(name, args, rows), 'edges': _tool_edges(graph, name, rows)}
+        except OSError:
+            raise  # the model is unreachable: say so, not "no name recognised"
         except Exception as error:
             if not params:
                 return {**out, 'ok': False, 'stage': 'analytics',
-                        'message': 'Không nhận ra cầu thủ, HLV hay CLB nào trong câu hỏi. Hãy viết tên đầy đủ hơn '
-                                   '(ví dụ “Liverpool”, “Harry Kane”), hoặc hỏi về toàn mạng như PageRank, lõi, cộng đồng.'}
+                        'message': 'Mình chưa nhận ra cầu thủ, HLV hay CLB nào trong câu hỏi. Bạn thử viết tên đầy đủ hơn '
+                                   '(ví dụ “Liverpool”, “Harry Kane”), hoặc hỏi về toàn mạng như PageRank, lõi, cộng đồng.',
+                        'followups': suggestions(graph, params)}
             out['route'] = 'planner'
             out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
 
-    result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question))
+    report('planning')
+    result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question), years=years)
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
     if not result['ok']:
-        message = ('Câu hỏi nằm ngoài những gì đồ thị lưu trữ.' if result.get('unsupported')
-                   else 'Chưa lập được kế hoạch hợp lệ cho câu hỏi này; hãy diễn đạt rõ hơn.')
-        return {**out, 'ok': False, 'stage': 'planner', 'message': message}
+        message = ('Mình không tìm được cách trả lời câu này từ các quan hệ trong kho dữ liệu. ' + SCOPE
+                   if result.get('unsupported') else 'Mình chưa hiểu rõ câu hỏi này; bạn thử diễn đạt khác hoặc chọn một câu dưới đây.')
+        return {**out, 'ok': False, 'stage': 'planner', 'message': message, 'followups': suggestions(graph, params)}
+    if years and not agent.dated(result['plan']):
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'year', 'message': UNSUPPORTED['year']}
+    report('evidence')
     types = agent.param_types(graph, params)
     rows = result['rows']
     packets, text = _answer(graph, rows, result['provenance'], params)
     answers = [r['name'] for r in rows if r.get('name')]
-    trace = agent.trace(graph, result['plan'], params, types)
+    trace = agent.trace(graph, result['plan'], params, types, years)
     total = trace[-1]['count'] if len(result['plan']['chains']) == 1 and result['plan']['output'] == 'list' else None
     if result['provenance'].get('kind') != 'direct':
         text = text.replace(' [kết quả truy vấn graph; chưa gắn bằng chứng riêng]', '') + \

@@ -1158,5 +1158,43 @@
    "chains": [],
    "output": "unsupported"
   }
+ },
+ {
+  "id": "example_three_clubs",
+  "question": "Những cầu thủ nào từng thi đấu cho cả Liverpool, Everton và Manchester United?",
+  "params": {
+   "club": "Liverpool",
+   "other": "Everton",
+   "third": "Manchester United"
+  },
+  "param_types": {
+   "club": "Club",
+   "other": "Club",
+   "third": "Club"
+  },
+  "plan": {
+   "chains": [
+    {
+     "from": "club",
+     "hops": [
+      "players_of_club"
+     ]
+    },
+    {
+     "from": "other",
+     "hops": [
+      "players_of_club"
+     ]
+    },
+    {
+     "from": "third",
+     "hops": [
+      "players_of_club"
+     ]
+    }
+   ],
+   "output": "list"
+  },
+  "reference_cypher": "MATCH (:Club {canonical_name: $club})<-[:PLAYS_FOR]-(ans:Person), (:Club {canonical_name: $other})<-[:PLAYS_FOR]-(ans), (:Club {canonical_name: $third})<-[:PLAYS_FOR]-(ans) RETURN DISTINCT ans.canonical_name AS name ORDER BY name LIMIT 10"
  }
 ]

@@ -10,6 +10,7 @@ import re
 from . import agent, narrative, pipeline, portrait
 from .linking import link
 from .memory import ConversationStore
+from .progress import report
 from .query import fold
 from neo4j.exceptions import Neo4jError
 
@@ -31,6 +32,15 @@ CONCEPTS = {
     'cong dong': 'Cộng đồng là một nhóm người có xu hướng liên kết với nhau dày hơn với phần còn lại của mạng. Với mạng đồng đội, các nhóm thường phản ánh những đội hình và chặng sự nghiệp có nhiều người chơi cùng nhau. Cộng đồng tính bằng thuật toán không đồng nghĩa một CLB hay một nhóm bạn ngoài đời.',
     'graphrag': 'GraphRAG là cách cho chatbot tìm dữ kiện trong đồ thị trước khi trả lời. Ví dụ, để tìm HLV của các đồng đội của Rooney, mình lần theo từng mối quan hệ thay vì đoán từ trí nhớ. Sau đó mình diễn giải kết quả và dẫn bài báo hoặc đường suy luận liên quan.',
 }
+
+
+class _Offline:
+    """Stands in for the model client when no Kaggle session is up: any model call fails like a lost connection."""
+    def complete(self, *args, **kwargs):
+        raise OSError('Qwen3-4B endpoint not connected')
+
+
+OFFLINE = _Offline()
 
 
 def _basic(answer, route='chat', **extra):
@@ -109,6 +119,11 @@ def _control(question, conversation, memory):
             if key in q or (key == 'k-core' and ('k core' in q or 'hat nhan' in q)):
                 return _basic(answer, followups=['Ai có PageRank cao nhất trong mạng đồng đội?', 'Hạt nhân của mạng đồng đội gồm những ai?'])
     return None
+
+
+# "Wayne Rooney là ai?" asks for a portrait; "Đồng đội của Wayne Rooney là ai?" asks for a relation.
+RELATION_WORDS = re.compile(r'\b(dong doi|hlv|huan luyen|clb|cau lac bo|doi bong|dai dien|chi trich|chuyen|thi dau|choi cho|'
+                            r'dan dat|cau thu|hoc tro|bo nhiem|sa thai|cho muon|gia han|xung dot|mau thuan|dam phan)\b')
 
 
 def _clarify(text, question, phrase='', candidates=()):
@@ -234,6 +249,7 @@ class ConversationService:
             conv = self.store.get(ident)
             memory = deepcopy(conv['memory'])
             recent = conv['turns'][-8:]
+            report('context')
             result = _control(question, conv, memory)
             last = memory.get('last_result')
             q = fold(question)
@@ -256,16 +272,16 @@ class ConversationService:
                     resolved, clarification = _resolve(question, memory, recent, g, client)
                     if clarification:
                         result = clarification
-                    elif client is None:
-                        result = _basic('Mình đang giữ ngữ cảnh cho bạn, nhưng mô hình trả lời hiện chưa kết nối. Khi phiên Qwen3-4B sẵn sàng, bạn gửi lại câu hỏi này nhé.', route='unavailable')
                     else:
                         try:
                             linked = params if params is not None and resolved == question else link(g, resolved)
-                            if len(linked) == 1 and re.search(r'(la ai|gioi thieu|thong tin ve|chan dung|biet them ve)', fold(resolved)):
+                            if (len(linked) == 1 and re.search(r'(la ai|gioi thieu|thong tin ve|chan dung|biet them ve)', fold(resolved))
+                                    and not RELATION_WORDS.search(fold(resolved))):
                                 result = _profile(g, linked)
                             else:
                                 # Let the existing pipeline split multi-part questions before linking each part.
-                                result = pipeline.ask(client, g, resolved,
+                                # Comparisons, "why" and out-of-scope answers need no model; the rest raises OSError offline.
+                                result = pipeline.ask(client if client is not None else OFFLINE, g, resolved,
                                                       params=params if params is not None and resolved == question else None)
                             result['resolved_question'] = resolved
                             if result.get('ok') and result.get('route') != 'clarification':
@@ -275,19 +291,26 @@ class ConversationService:
                                             part.update(narrative.compose(client, part['question'], part, memory, recent))
                                     result['answer'] = '\n\n'.join(p.get('answer') or p.get('message', '') for _, p in result['parts'])
                                     result['answer_mode'] = 'grounded_narrative'
-                                elif result.get('route') != 'global':
+                                elif result.get('route') not in ('global', 'compare', 'why'):
                                     result.update(narrative.compose(client, question, result, memory, recent))
                                 else:
                                     result['answer_mode'] = 'grounded_narrative'
                             else:
                                 result['answer'] = result.get('message') or 'Mình chưa hiểu đủ rõ để trả lời. Bạn có thể nói cụ thể hơn một chút không?'
                         except OSError:
-                            result = _basic('Kết nối tới mô hình vừa bị gián đoạn. Mình vẫn giữ ngữ cảnh của bạn; bạn thử gửi lại câu hỏi sau khi kết nối trở lại nhé.',
-                                            route='unavailable', model_unavailable=True)
+                            result = (_basic('Mình đang giữ ngữ cảnh cho bạn, nhưng mô hình trả lời hiện chưa kết nối. Khi phiên Qwen3-4B sẵn sàng, bạn gửi lại câu hỏi này nhé.', route='unavailable')
+                                      if client is None else
+                                      _basic('Kết nối tới mô hình vừa bị gián đoạn. Mình vẫn giữ ngữ cảnh của bạn; bạn thử gửi lại câu hỏi sau khi kết nối trở lại nhé.',
+                                             route='unavailable', model_unavailable=True))
                         except Neo4jError:
                             result = _basic('Mình chưa truy cập được kho dữ liệu bóng đá lúc này. Cuộc trò chuyện vẫn được lưu; bạn thử lại sau một chút nhé.', route='unavailable')
                         except (ValueError, KeyError):
                             result = _basic('Mình chưa lấy được kết quả tin cậy cho câu hỏi này. Bạn có thể thử lại hoặc viết rõ tên người/CLB nhé.', route='unavailable')
+            corrected = [c for part in [result, *(p for _, p in result.get('parts') or [])] for c in part.get('corrections') or []]
+            if corrected and result.get('answer'):
+                # A misspelt name was matched to the closest one in the graph: say so, the user may have meant someone else.
+                result['answer'] = ('_Mình hiểu ' + ', '.join(f'“{typed}” là **{name}**' for typed, name in dict.fromkeys(map(tuple, corrected)))
+                                    + '._\n\n' + result['answer'])
             result['question'] = question
             result['conversation_id'] = ident
             result.setdefault('answer_mode', 'conversation')

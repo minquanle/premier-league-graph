@@ -12,6 +12,18 @@
 - “Ngắn gọn hơn”, “giải thích kỹ hơn”, “nguồn đâu?” dùng lại kết quả và bằng chứng vừa lấy. Câu trả lời trước không trở thành sự thật mới.
 - Chào hỏi, hướng dẫn, giải thích một số khái niệm và xem lại bộ nhớ hoạt động khi endpoint mô hình chưa bật. Truy vấn bóng đá mới vẫn cần Neo4j và Qwen3-4B.
 
+## Dạng câu hỏi được xử lý riêng (12/2026)
+
+- **Tên viết sai, biệt danh, nhiều thực thể.** Liên kết tên khớp mờ (RapidFuzz) cho cụm từ viết hoa không khớp chính xác: một tên gần hẳn thì nhận và câu trả lời mở đầu bằng “Mình hiểu “Hary Kane” là **Harry Kane**”; nhiều tên gần ngang nhau thì hỏi lại. Biệt danh (“Quỷ đỏ”, “Pháo thủ”, “Bầy cáo”, “The Blues”, “CR7”…) nằm trong `linking.NICKNAMES`; biệt danh tiếng Việt khớp có dấu. Một câu nhận tối đa 3 người/CLB; bộ lập kế hoạch giao được 3 chuỗi (“cả Arsenal, Chelsea và Man City”). Chỉ mục tên được dựng một lần cho mỗi kết nối graph (làm mới sau 10 phút).
+- **Mốc năm** (“sau năm 2020”, “2016–2020”): lọc các quan hệ trích từ báo theo ngày đăng bài đầu/cuối (`first_publication`/`last_publication`), kèm lưu ý trong câu trả lời rằng đó là năm đăng báo, không hẳn năm diễn ra sự việc. Quan hệ suy diễn từ Wikidata (đồng đội, HLV–cầu thủ, dòng chuyển nhượng) không có năm nên câu hỏi chỉ dựa trên chúng bị từ chối rõ ràng.
+- **So sánh** (“A hay B có nhiều đồng đội hơn?”): đếm cùng một quan hệ cho hai bên bằng truy vấn cố định, không gọi mô hình. Tiêu chí không đếm được (“ai giỏi hơn”) bị từ chối kèm danh sách tiêu chí so sánh được.
+- **Vì sao**: graph chỉ lưu đường dẫn bài báo, không lưu lý do; câu trả lời nêu quan hệ được ghi nhận, số bài báo, khoảng năm và link bài để đọc, không để mô hình đoán lý do.
+- **Ngoài phạm vi**: câu không về bóng đá, hoặc hỏi thứ graph không lưu (tiểu sử, thống kê trận, kết quả/danh hiệu, tiền chuyển nhượng) được trả lời ngay kèm 2 câu gợi ý về đúng người/CLB đó.
+- **“Hiện tại”**: câu trả lời không được khẳng định trạng thái hiện tại (kiểm tra bằng code, vi phạm thì viết lại hoặc dùng câu dựng từ dữ kiện) và luôn kèm lưu ý.
+- **Nhiều câu hỏi trong một tin** (“A? B?”) được trả lời từng câu.
+
+So sánh, vì sao và ngoài phạm vi chạy được cả khi phiên Kaggle tắt.
+
 ## Chạy ứng dụng
 
 ```powershell
@@ -51,11 +63,20 @@ Nhánh tổng quan lấy số liệu cộng đồng tính từ graph, không dù
 - `GET /api/conversations/{id}`: phục hồi lịch sử và ngữ cảnh công khai.
 - `DELETE /api/conversations/{id}`: xóa lịch sử và bộ nhớ tương ứng.
 - `POST /api/ask`: `{"question":"Ai huấn luyện anh ấy?", "conversation_id":"..."}`. Có thể bỏ ID ở lượt đầu; server trả ID mới.
+- `POST /api/ask/stream`: cùng câu trả lời, trước đó là một dòng JSON cho mỗi giai đoạn (`{"stage":"planning","label":"…","elapsed":1.2}`), dòng cuối `{"status":200,"result":{…,"timings":[…]}}`. Giao diện dùng endpoint này để hiện tiến trình, thời gian từng giai đoạn và nút dừng; người dùng dừng thì câu trả lời vẫn được xử lý xong và lưu.
 
 ## Kiểm chứng
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+Đánh giá đầu cuối qua API web (cần server, Neo4j và mô hình; mỗi nhóm câu chạy trong một cuộc trò chuyện riêng rồi xóa):
+
+```powershell
+.\.venv\Scripts\python.exe scripts/benchmark_chatbot_v3.py
+```
+
+`configs/chatbot_benchmark_v3.json` gồm 30 nhóm/33 lượt hỏi viết như người dùng gõ (viết thường, không dấu, sai chính tả, biệt danh, tiếng Anh, câu nối tiếp) cùng các dạng phải từ chối. Đáp án của câu tra cứu được tính lại từ graph bằng Cypher chuẩn mỗi lần chạy; báo cáo lưu ở `reports/chatbot_benchmark_v3_<ngày giờ>.json`.
 
 `tests/test_conversation.py` kiểm tra lưu/mở lại, cách ly cuộc trò chuyện, tên riêng/sở thích, đại từ, câu tỉnh lược, hỏi lại, thứ tự tên hiển thị, câu trả lời có nguồn và HTTP API. Không dùng nhãn benchmark để viết lại câu hỏi hoặc sửa câu trả lời.

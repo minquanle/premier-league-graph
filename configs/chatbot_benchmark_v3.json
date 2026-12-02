@@ -1,0 +1,77 @@
+{
+ "description": "End-to-end conversation benchmark v3: free-form questions as users type them (typos, nicknames, no accents, English, follow-ups), plus the shapes the graph cannot answer. Run through the web API with scripts/benchmark_chatbot_v3.py. Gold answers for retrieval questions are computed from the graph at run time by the reference Cypher; other checks look at the route, the stage and the answer text. Seeded from the 18 probe questions of 2026-12-02; not used to write prompts, examples or rules.",
+ "expect_keys": {
+  "cypher": "reference query; its rows are compared to the answer rows (names as a set, or the count)",
+  "route": "expected route (string or list)",
+  "stage": "expected stage of a refused question (string or list)",
+  "tool": "expected analytics tool",
+  "contains": "substrings that must appear in the answer",
+  "not_contains": "substrings that must not appear in the answer",
+  "resolved_contains": "substring of the standalone question the follow-up was resolved to"
+ },
+ "groups": [
+  {"id": "lookup_lowercase", "category": "lookup", "turns": [
+   {"question": "harry kane từng chơi cho clb nào", "expect": {"cypher": "MATCH (:Person {canonical_name:'Harry Kane'})-[:PLAYS_FOR]->(c:Club) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_typo", "category": "typo", "turns": [
+   {"question": "Hary Kane từng thi đấu cho những CLB nào?", "expect": {"cypher": "MATCH (:Person {canonical_name:'Harry Kane'})-[:PLAYS_FOR]->(c:Club) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20", "contains": ["Harry Kane"]}}]},
+  {"id": "lookup_typo_club", "category": "typo", "turns": [
+   {"question": "Liverpol có những HLV nào?", "expect": {"route": "planner", "contains": ["Liverpool"]}}]},
+  {"id": "lookup_nickname", "category": "nickname", "turns": [
+   {"question": "Những ai từng dẫn dắt Quỷ đỏ?", "expect": {"cypher": "MATCH (p:Person)-[:MANAGES]->(:Club {canonical_name:'Manchester United'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_no_accents", "category": "lookup", "turns": [
+   {"question": "nhung ai tung dan dat Chelsea", "expect": {"cypher": "MATCH (p:Person)-[:MANAGES]->(:Club {canonical_name:'Chelsea'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_english", "category": "lookup", "turns": [
+   {"question": "Which clubs did Wayne Rooney play for?", "expect": {"cypher": "MATCH (:Person {canonical_name:'Wayne Rooney'})-[:PLAYS_FOR]->(c:Club) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_criticism", "category": "lookup", "turns": [
+   {"question": "Những ai từng lên tiếng chỉ trích Manchester United?", "expect": {"cypher": "MATCH (p:Person)-[:CRITICIZES]->(:Club {canonical_name:'Manchester United'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_agent", "category": "lookup", "turns": [
+   {"question": "Ai là người đại diện của Erling Haaland?", "expect": {"cypher": "MATCH (a:Person)-[:REPRESENTS]->(:Person {canonical_name:'Erling Haaland'}) RETURN DISTINCT a.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_transfers", "category": "lookup", "turns": [
+   {"question": "Những cầu thủ nào từng chuyển đến Arsenal?", "expect": {"cypher": "MATCH (p:Person)-[:TRANSFERRED_TO]->(:Club {canonical_name:'Arsenal'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "lookup_empty", "category": "lookup", "turns": [
+   {"question": "Mikel Arteta từng chỉ trích những ai?", "expect": {"cypher": "MATCH (:Person {canonical_name:'Mikel Arteta'})-[:CRITICIZES]->(x) RETURN DISTINCT x.canonical_name AS name ORDER BY name LIMIT 20", "contains": ["chưa tìm thấy"]}}]},
+  {"id": "multihop_coaches_clubs", "category": "multi_hop", "turns": [
+   {"question": "Các HLV từng huấn luyện Bukayo Saka đã dẫn dắt những CLB nào?", "expect": {"cypher": "MATCH (:Person {canonical_name:'Bukayo Saka'})-[:PLAYED_UNDER]->(c:Person)-[:MANAGES]->(ans:Club) RETURN DISTINCT ans.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "intersection_two", "category": "intersection", "turns": [
+   {"question": "Ai từng thi đấu cho cả Arsenal lẫn Chelsea?", "expect": {"cypher": "MATCH (:Club {canonical_name:'Arsenal'})<-[:PLAYS_FOR]-(p:Person)-[:PLAYS_FOR]->(:Club {canonical_name:'Chelsea'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "intersection_count", "category": "count", "turns": [
+   {"question": "Có bao nhiêu cầu thủ từng chơi cho cả Arsenal lẫn Chelsea?", "expect": {"cypher": "MATCH (:Club {canonical_name:'Arsenal'})<-[:PLAYS_FOR]-(p:Person)-[:PLAYS_FOR]->(:Club {canonical_name:'Chelsea'}) RETURN count(DISTINCT p) AS count"}}]},
+  {"id": "intersection_three", "category": "intersection", "turns": [
+   {"question": "Cầu thủ nào từng chơi cho cả Arsenal, Chelsea và Manchester City?", "expect": {"cypher": "MATCH (:Club {canonical_name:'Arsenal'})<-[:PLAYS_FOR]-(p:Person)-[:PLAYS_FOR]->(:Club {canonical_name:'Chelsea'}), (p)-[:PLAYS_FOR]->(:Club {canonical_name:'Manchester City'}) RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "year_after", "category": "year", "turns": [
+   {"question": "Những ai được Chelsea bổ nhiệm làm HLV sau năm 2020?", "expect": {"cypher": "MATCH (p:Person)-[r:APPOINTED_MANAGER_OF]->(:Club {canonical_name:'Chelsea'}) WHERE r.last_publication >= '2021-01-01' RETURN DISTINCT p.canonical_name AS name ORDER BY name LIMIT 20", "contains": ["năm đăng"]}}]},
+  {"id": "year_derived", "category": "year", "turns": [
+   {"question": "Đồng đội của Wayne Rooney năm 2010 là ai?", "expect": {"stage": "unsupported"}}]},
+  {"id": "compare_people", "category": "compare", "turns": [
+   {"question": "Wayne Rooney hay Steven Gerrard có nhiều đồng đội hơn?", "expect": {"route": "compare", "contains": ["132", "62", "Wayne Rooney** nhiều hơn"]}}]},
+  {"id": "compare_clubs", "category": "compare", "turns": [
+   {"question": "Chelsea hay Arsenal có nhiều HLV hơn?", "expect": {"route": "compare", "contains": ["Chelsea** nhiều hơn"]}}]},
+  {"id": "compare_subjective", "category": "compare", "turns": [
+   {"question": "Rooney hay Gerrard ai giỏi hơn?", "expect": {"stage": "unsupported"}}]},
+  {"id": "why_dismissal", "category": "why", "turns": [
+   {"question": "Vì sao Chelsea sa thải Mourinho?", "expect": {"route": "why", "contains": ["sa thải", "không lưu nội dung giải thích lý do"]}}]},
+  {"id": "present_tense", "category": "present", "turns": [
+   {"question": "Mohamed Salah hiện đang chơi cho đội nào?", "expect": {"not_contains": ["hiện đang chơi", "hiện đang thi đấu"], "contains": ["không phải trạng thái hiện tại"]}}]},
+  {"id": "scope_weather", "category": "out_of_scope", "turns": [
+   {"question": "Thời tiết Hà Nội hôm nay thế nào?", "expect": {"stage": "out_of_scope"}}]},
+  {"id": "scope_biography", "category": "out_of_scope", "turns": [
+   {"question": "Cristiano Ronaldo sinh năm bao nhiêu và chơi ở vị trí nào?", "expect": {"stage": "out_of_scope", "contains": ["tiểu sử"]}}]},
+  {"id": "scope_stats", "category": "out_of_scope", "turns": [
+   {"question": "Harry Kane ghi bao nhiêu bàn ở Premier League?", "expect": {"stage": "out_of_scope"}}]},
+  {"id": "compound_two_questions", "category": "compound", "turns": [
+   {"question": "Ai từng dẫn dắt Arsenal? Ai từng dẫn dắt Chelsea?", "expect": {"route": "compound"}}]},
+  {"id": "global_communities", "category": "network", "turns": [
+   {"question": "Mạng đồng đội chia thành những cộng đồng nào?", "expect": {"route": "global"}}]},
+  {"id": "pagerank", "category": "network", "turns": [
+   {"question": "Ai có PageRank cao nhất trong mạng đồng đội?", "expect": {"tool": "pagerank_teammates"}}]},
+  {"id": "path_between", "category": "network", "turns": [
+   {"question": "Frank Lampard và Steven Gerrard nối với nhau qua những ai?", "expect": {"tool": "path_between"}}]},
+  {"id": "ambiguous_surname", "category": "clarification", "turns": [
+   {"question": "Neville từng chơi cho những CLB nào?", "expect": {"route": "clarification", "contains": ["Gary Neville", "Phil Neville"]}},
+   {"question": "Gary Neville", "expect": {"cypher": "MATCH (:Person {canonical_name:'Gary Neville'})-[:PLAYS_FOR]->(c:Club) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}}]},
+  {"id": "follow_up", "category": "follow_up", "turns": [
+   {"question": "Ai từng huấn luyện Steven Gerrard?", "expect": {"cypher": "MATCH (:Person {canonical_name:'Steven Gerrard'})-[:PLAYED_UNDER]->(c:Person) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}},
+   {"question": "Còn Frank Lampard thì sao?", "expect": {"resolved_contains": "Frank Lampard", "cypher": "MATCH (:Person {canonical_name:'Frank Lampard'})-[:PLAYED_UNDER]->(c:Person) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}},
+   {"question": "Anh ấy từng thi đấu cho những CLB nào?", "expect": {"resolved_contains": "Frank Lampard", "cypher": "MATCH (:Person {canonical_name:'Frank Lampard'})-[:PLAYS_FOR]->(c:Club) RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20"}}]}
+ ]
+}

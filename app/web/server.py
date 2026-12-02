@@ -8,6 +8,7 @@ The API reuses the chatbot package unchanged: linking, routing, planning, checks
 evidence, portraits and network measures. Nothing here generates or alters an answer.
 """
 import json
+import queue
 import sys
 import threading
 import time
@@ -16,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, Field
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'src'))
-from player_graph.chatbot import pipeline, portrait  # noqa: E402
+from player_graph.chatbot import pipeline, portrait, progress  # noqa: E402
 from player_graph.chatbot.backend import KaggleClient  # noqa: E402
 from player_graph.chatbot.linking import link  # noqa: E402
 from player_graph.chatbot.query import Graph, fold  # noqa: E402
@@ -368,21 +369,20 @@ def link_question(body: Question):
             'route': pipeline.route(question, params), 'notes': notes}
 
 
-@app.post('/api/ask')
-def ask(body: Question):
+def answer(body):
+    """(HTTP status, payload) for one question: shared by the plain and the streaming endpoints."""
     client = STATE.client
     start = time.monotonic()
     try:
         result = STATE.conversations().respond(body.question, body.conversation_id, client=client,
                                                 graph=STATE.graph, params=body.params)
     except ConversationNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from None
+        return 404, {'detail': str(e)}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from None
+        return 400, {'detail': str(e)}
     except OSError:
         STATE.lost_model()
-        return JSONResponse({'ok': False, 'stage': 'model',
-                             'message': 'Mất kết nối tới mô hình (phiên Kaggle có thể đã kết thúc).'}, status_code=503)
+        return 503, {'ok': False, 'stage': 'model', 'message': 'Mất kết nối tới mô hình (phiên Kaggle có thể đã kết thúc).'}
     if result.get('model_unavailable'):
         STATE.lost_model()
     try:
@@ -390,7 +390,52 @@ def ask(body: Question):
     except Exception:
         out = {**result, 'entities': [], 'graph': {'nodes': [], 'edges': []}}
     out['seconds'] = round(time.monotonic() - start, 1)
-    return clean(out)
+    return 200, clean(out)
+
+
+@app.post('/api/ask')
+def ask(body: Question):
+    status, payload = answer(body)
+    if status in (400, 404):
+        raise HTTPException(status_code=status, detail=payload['detail'])
+    return payload if status == 200 else JSONResponse(payload, status_code=status)
+
+
+@app.post('/api/ask/stream')
+def ask_stream(body: Question):
+    """The same answer, preceded by one line per stage as it starts (newline-delimited JSON), so the page can
+    say what is happening. If the reader goes away the answer is still finished and saved to the conversation."""
+    events, start = queue.Queue(), time.monotonic()
+    timings, last = [], {'stage': None, 'at': start}
+
+    def reporter(stage):
+        now = time.monotonic()
+        if last['stage']:
+            timings.append({'stage': last['stage'], 'seconds': round(now - last['at'], 1)})
+        last.update(stage=stage, at=now)
+        events.put({'stage': stage, 'label': progress.STAGES.get(stage, stage), 'elapsed': round(now - start, 1)})
+
+    def work():
+        progress.CURRENT.set(reporter)
+        try:
+            status, payload = answer(body)
+        except Exception:  # never leave the reader waiting
+            status, payload = 500, {'ok': False, 'message': 'Máy chủ gặp lỗi khi trả lời câu hỏi này.'}
+        if last['stage']:
+            timings.append({'stage': last['stage'], 'seconds': round(time.monotonic() - last['at'], 1)})
+        if status == 200:
+            payload['timings'] = timings
+        events.put({'status': status, 'result': payload})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            event = events.get()
+            yield json.dumps(event, ensure_ascii=False, default=str) + '\n'
+            if 'result' in event:
+                return
+    return StreamingResponse(lines(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-cache'})
 
 
 def present(g, result):

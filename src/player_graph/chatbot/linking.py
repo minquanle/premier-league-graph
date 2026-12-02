@@ -16,7 +16,8 @@ def link(graph, question):
     original = unicodedata.normalize('NFC', question)
     q = fold(original)  # NFD then dropping marks keeps one character per NFC character, so offsets match
     candidates = []
-    extra = {'mu': 'Manchester United', 'man utd': 'Manchester United', 'spurs': 'Tottenham Hotspur'}
+    extra = {'mu': 'Manchester United', 'man utd': 'Manchester United', 'spurs': 'Tottenham Hotspur',
+             'quỷ đỏ': 'Manchester United', 'the reds': 'Liverpool', 'degea': 'David de Gea'}
     for row in rows:
         aliases = [row['name']] + (row.get('aliases') or [])
         aliases.extend(k for k,v in extra.items() if v==row['name'])
@@ -59,7 +60,7 @@ def link(graph, question):
         previous_word = re.search(r'([^\W\d_]+)$', before, re.UNICODE)
         if (c[3] == 'Person' and fold(c[2]) != q[c[0]:c[1]] and previous_word
                 and previous_word.group()[0].isupper()
-                and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai'}
+                and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai','tu','den','giua'}
                 and ' ' not in q[c[0]:c[1]]):
             continue
         if len(same) > 1:

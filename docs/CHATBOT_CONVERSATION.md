@@ -6,10 +6,13 @@
 
 - Mỗi cuộc trò chuyện có bộ nhớ riêng, tiếp tục được sau khi tải lại trang hoặc khởi động lại ứng dụng.
 - Nhớ chủ đề, câu hỏi đã làm rõ, kết quả gần nhất, tên người dùng, CLB yêu thích nếu được giới thiệu, ghi chú được yêu cầu lưu và cách trả lời ngắn/chi tiết.
+- Sở thích được nhận diện trước luồng truy vấn bóng đá: “tôi rất thích liver”, “mình là fan của Liverpool” lưu cùng tên chuẩn; “tôi thích đội bóng nào”, “đội bóng yêu thích của tôi”, “dội tôi thích” đều hỏi lại bộ nhớ. Cách nói lạ được phân loại ý định bằng mô hình với dữ liệu trả về có cấu trúc; không cho phép tự tạo CLB hoặc biến câu hỏi thành thông tin mới. Hội thoại cũ có thể phục hồi lời khai sở thích đã bị bỏ sót từ chính câu người dùng viết.
 - “Ai từng huấn luyện anh ấy?” dùng nhân vật trong ngữ cảnh. “Còn Chelsea thì sao?” giữ ý câu hỏi trước và đổi CLB.
 - “Người thứ hai…” chọn theo thứ tự tên đã hiển thị trong câu trả lời, không lấy tùy tiện một người theo thứ tự truy vấn.
 - Khi chưa rõ người được nhắc tới, trợ lý hỏi lại; có thể chọn tên hoặc số thứ tự trong các lựa chọn.
 - “Ngắn gọn hơn”, “giải thích kỹ hơn”, “nguồn đâu?” dùng lại kết quả và bằng chứng vừa lấy. Câu trả lời trước không trở thành sự thật mới.
+- Câu hỏi toàn dữ liệu không cần tên riêng: “những ai từng chơi cho 4 câu lạc bộ trở lên”, “HLV nào từng dẫn dắt ít nhất 4 CLB”, “CLB nào có trên 20 cầu thủ”. Đếm tên khác nhau, phân biệt điều kiện lọc với số kết quả hiển thị; có tổng số khớp và danh sách dùng để tính.
+- “Trong số đó ai từng chơi cho Liverpool?” giữ định nghĩa toàn bộ tập kết quả trước, thêm điều kiện Liverpool rồi mới giới hạn hiển thị. “Còn Chelsea?” đổi điều kiện CLB cuối cùng; “trong số đó ai chơi cho Chelsea?” thêm giao với Chelsea. Bộ nhớ lưu điều kiện truy vấn, không dùng danh sách tên trong văn bản làm sự thật mới.
 - Chào hỏi, hướng dẫn, giải thích một số khái niệm và xem lại bộ nhớ hoạt động khi endpoint mô hình chưa bật. Truy vấn bóng đá mới vẫn cần Neo4j và Qwen3-4B.
 
 ## Chạy ứng dụng
@@ -59,3 +62,5 @@ Nhánh tổng quan lấy số liệu cộng đồng tính từ graph, không dù
 ```
 
 `tests/test_conversation.py` kiểm tra lưu/mở lại, cách ly cuộc trò chuyện, tên riêng/sở thích, đại từ, câu tỉnh lược, hỏi lại, thứ tự tên hiển thị, câu trả lời có nguồn và HTTP API. Không dùng nhãn benchmark để viết lại câu hỏi hoặc sửa câu trả lời.
+
+Đợt rà soát hội thoại ngày 02/12/2026 bổ sung kiểm tra tên người dùng (không ghi đè bằng câu “tôi tên gì”), lời nhắc “đừng quên”, sở thích ngoài bóng đá, chọn CLB bằng số, quy chiếu “đội đó” và việc sở thích mới không bị lịch sử cũ ghi đè. Câu xin nguồn có dấu câu hoặc diễn đạt khác dùng lại bằng chứng đã truy xuất. Các lượt hỏi đội hình/HLV hiện tại cần nguồn cập nhật nên không dùng quan hệ lịch sử để khẳng định hiện tại. Lọc phủ định trong tập kết quả được thực hiện bằng NOT EXISTS; thiếu cạnh chỉ có nghĩa chưa ghi nhận trong kho dữ liệu. Phép hợp hoặc phủ định chưa xác định nhóm ban đầu yêu cầu làm rõ thay vì âm thầm chạy phép giao/quan hệ dương.

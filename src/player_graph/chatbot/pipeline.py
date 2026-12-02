@@ -6,7 +6,7 @@ the answer rows bound to their news evidence, and the edges to draw.
 """
 import re
 
-from . import agent, communities, portrait
+from . import agent, aggregation, communities, portrait, comparison, paths
 from .analytics import choose_tool, tools
 from .answer import evidence_packets, render
 from .linking import link
@@ -105,6 +105,8 @@ def _tool_edges(graph, name, rows):
 
 
 def ask(client, graph, question, params=None):
+    if paths.requested(question):
+        return {'question':question,'notes':[],**paths.execute(graph,question)}
     parts = split_compound(question) if params is None else None
     if parts:
         # One plan returns one kind of answer: ask each part on its own and show them together.
@@ -124,6 +126,25 @@ def ask(client, graph, question, params=None):
         return {**out, 'ok': False, 'stage': 'linking', 'message': str(error)}
     out['params'] = params
     out['route'] = route(question, params)
+    path_request = bool(re.search(r'qua nhung ai|di qua ai|phai qua ai|duong di|duong noi|noi voi nhau|noi voi .* qua|ket noi .* qua', fold(question)))
+    if path_request:
+        if re.search(r'(?:qua|dung)\s+\d+\s+(?:nguoi|cau thu|buoc)|tranh|khong qua|bat buoc', fold(question)):
+            return {**out,'ok':False,'stage':'path', 'message':'Công cụ hiện tìm đường đồng đội ngắn nhất. Yêu cầu số người trung gian chính xác hoặc bắt buộc/tránh một người cần điều kiện riêng; mình chưa thể khẳng định đường ngắn nhất đáp ứng điều kiện đó.'}
+        types = agent.param_types(graph, params) if params else {}
+        if len(params)!=2 or any(t!='Person' for t in types.values()) or len(types)!=2:
+            return {**out,'ok':False,'stage':'path',
+                    'message':'Bạn muốn tìm đường đồng đội giữa hai cầu thủ nào? Mình cần nhận diện đủ hai tên để tìm đúng điểm đầu và điểm cuối.'}
+        names = list(params.values())
+        args = {'person':names[0], 'other':names[1]}
+        rows = tools(graph,'path_between',args)
+        return {**out,'ok':True,'route':'analytics','tool':'path_between','args':args,'rows':rows,
+                'answer':_tool_answer('path_between',args,rows),'edges':_tool_edges(graph,'path_between',rows)}
+    compared = comparison.execute(graph, question, params)
+    if compared is not None:
+        return {**out, **compared}
+    if params and re.search(r'\b(?:chua|khong)\s+(?:tung\s+)?(?:choi|thi dau|khoac ao|dan dat)|\b(?:hoac|ngoai tru)\b', fold(question)):
+        return {**out, 'ok':False, 'stage':'scope',
+                'message':'Mình cần xác định rõ nhóm ban đầu trước khi lọc loại trừ hoặc kết hợp các lựa chọn. Bạn hãy tìm nhóm cầu thủ trước, rồi hỏi “Trong số đó ai chưa từng chơi cho Liverpool?”; mình sẽ lọc theo dữ liệu đã ghi nhận.'}
 
     if out['route'] == 'global':
         run = graph.run('MATCH (n:FootballEntity) RETURN n.dataset_id AS run LIMIT 1')[0]['run']
@@ -142,29 +163,53 @@ def ask(client, graph, question, params=None):
     if out['route'] == 'analytics':
         try:
             name, args, _ = choose_tool(client, question, params)
+        except (ValueError, KeyError, TypeError):
+            if not params:
+                return {**out, 'ok': False, 'stage': 'analytics',
+                        'message': 'Mình chưa có dữ liệu hoặc công cụ phù hợp để trả lời câu này. '
+                                   'Kho dữ liệu hiện hỗ trợ các mối liên hệ cầu thủ–CLB, HLV, đồng đội, chuyển nhượng và phân tích mạng. '
+                                   'Bạn có thể hỏi, chẳng hạn: “Harry Kane từng chơi cho những CLB nào?”.'}
+            out['route'] = 'planner'
+            out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
+        else:
+            if name == 'filter_by_count':
+                computed = aggregation.execute(graph, args)
+                return {**out, **computed, 'ok': True, 'tool': name, 'args': args,
+                        'answer': aggregation.answer(args, computed['rows'], computed['total']), 'edges': [],
+                        'notes': [*out['notes'], 'Đếm các thực thể khác nhau trong dữ liệu; không phải toàn bộ lịch sử sự nghiệp.']}
             rows = tools(graph, name, args)
             return {**out, 'ok': True, 'tool': name, 'args': args, 'rows': rows,
                     'answer': _tool_answer(name, args, rows), 'edges': _tool_edges(graph, name, rows)}
-        except Exception as error:
-            if not params:
-                return {**out, 'ok': False, 'stage': 'analytics',
-                        'message': 'Không nhận ra cầu thủ, HLV hay CLB nào trong câu hỏi. Hãy viết tên đầy đủ hơn '
-                                   '(ví dụ “Liverpool”, “Harry Kane”), hoặc hỏi về toàn mạng như PageRank, lõi, cộng đồng.'}
-            out['route'] = 'planner'
-            out['notes'].append('Không khớp công cụ phân tích, chuyển sang lập kế hoạch truy vấn.')
 
     result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question))
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
+    if any(p.startswith(('V1','V3','V5')) for p in result.get('checks') or []):
+        return {**out, 'ok':False, 'stage':'verification',
+                'message':'Truy vấn chưa đáp ứng đầy đủ tên, quan hệ hoặc loại kết quả bạn hỏi. Mình chưa có câu trả lời tin cậy; bạn có thể tách yêu cầu thành từng bước để mình kiểm tra đúng điều kiện không?'}
     if not result['ok']:
         message = ('Câu hỏi nằm ngoài những gì đồ thị lưu trữ.' if result.get('unsupported')
                    else 'Chưa lập được kế hoạch hợp lệ cho câu hỏi này; hãy diễn đạt rõ hơn.')
         return {**out, 'ok': False, 'stage': 'planner', 'message': message}
     types = agent.param_types(graph, params)
     rows = result['rows']
+    exclude_anchors = bool(re.search(r'(?:clb|cau lac bo|doi bong)\s+nao\s+khac', fold(question)))
+    filtered_total = None
+    if exclude_anchors and agent.check(result['plan'], types) == 'Club':
+        excluded = [v for k,v in params.items() if types[k]=='Club']
+        if excluded:
+            base = result['query'].rsplit(' RETURN ',1)[0]
+            base += ' WHERE NOT ans.canonical_name IN $excluded_anchors'
+            query_params = {**params,'excluded_anchors':excluded}
+            out['query'] = base + ' RETURN ' + result['query'].rsplit(' RETURN ',1)[1]
+            rows = graph.run(out['query'],query_params)
+            filtered_total = graph.run(base+' RETURN count(DISTINCT ans) AS count',query_params)[0]['count']
+            out['excluded_anchors'] = excluded
     packets, text = _answer(graph, rows, result['provenance'], params)
     answers = [r['name'] for r in rows if r.get('name')]
     trace = agent.trace(graph, result['plan'], params, types)
     total = trace[-1]['count'] if len(result['plan']['chains']) == 1 and result['plan']['output'] == 'list' else None
+    if filtered_total is not None:
+        total = filtered_total
     if result['provenance'].get('kind') != 'direct':
         text = text.replace(' [kết quả truy vấn graph; chưa gắn bằng chứng riêng]', '') + \
             '\n\n_Kết quả suy ra qua nhiều bước trên đồ thị; đường suy luận được vẽ ở đồ thị con bên dưới._'

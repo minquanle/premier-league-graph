@@ -518,6 +518,19 @@ function renderTool(r, box) {
     h('span', { class: 'value' }, valueOf(row)))));
   if (!rows.length) { box.append(h('p', { class: 'lead' }, r.answer)); return box; }
   switch (r.tool) {
+    case 'filter_by_count': {
+      const unit = { clubs_played_for: 'CLB từng thi đấu', clubs_managed: 'CLB từng dẫn dắt',
+        players_at_club: 'cầu thủ từng thi đấu', players_coached: 'cầu thủ từng huấn luyện', teammates: 'đồng đội' }[r.args.metric];
+      if (r.args.count_only) {
+        box.append(h('div', { class: 'big-count' }, h('b', {}, int(r.total)), h('span', {}, 'thực thể đáp ứng điều kiện trong dữ liệu')));
+      } else {
+        box.append(h('p', { class: 'lead' }, `${int(r.total)} kết quả trong dữ liệu; hiển thị ${int(rows.length)} theo số lượng giảm dần.`),
+          list(row => `${int(row.count)} ${unit}`),
+          h('details', { class: 'answer-details' }, h('summary', {}, 'Các tên được dùng để tính số lượng'),
+            h('ul', {}, rows.map(row => h('li', {}, h('strong', {}, row.name), ': ', (row.related_names || []).join(', '))))));
+      }
+      break;
+    }
     case 'path_between':
       box.append(h('p', { class: 'lead' }, `Chuỗi đồng đội ngắn nhất: ${rows.length - 1} bước.`),
         h('div', { class: 'people', style: 'align-items:center;gap:8px' }, rows.map((row, i) => [i ? h('span', { style: 'color:var(--ink-3)' }, '→') : null, chip(row.name, kinds[row.name] || 'Player')])),

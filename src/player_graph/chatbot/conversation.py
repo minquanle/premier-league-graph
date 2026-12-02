@@ -7,7 +7,7 @@ from copy import deepcopy
 import json
 import re
 
-from . import agent, narrative, pipeline, portrait
+from . import agent, narrative, pipeline, portrait, preferences, selections
 from .linking import link
 from .memory import ConversationStore
 from .query import fold
@@ -60,27 +60,32 @@ def _control(question, conversation, memory):
     q = fold(question).strip(' .!?')
     turns = conversation['turns']
     name = memory.get('user_name', '')
+    if re.search(r'\b(?:hien tai|hien nay|hom nay|moi nhat|dang thi dau|dang dan dat)\b', q) and re.search(r'cau thu|doi hinh|hlv|huan luyen|choi|thi dau|dan dat|ty so|lich dau|phong do|chuyen nhuong', q):
+        return _basic('Mình chưa có nguồn cập nhật trực tiếp để xác nhận thông tin hiện tại. Kho dữ liệu này lưu các quan hệ lịch sử, nên không thể dùng danh sách cầu thủ hoặc HLV từng thuộc CLB làm đội hình hôm nay. Bạn có muốn tra cứu những người từng thi đấu hoặc dẫn dắt đội đó không?', route='clarification')
+    if re.fullmatch(r'(?:(?:ban )?(?:co )?(?:nho|biet) )?(?:ten (?:toi|minh|to|em)|(?:toi|minh|to|em) ten)(?: (?:la )?gi(?: vay)?)?(?: khong)?', q):
+        return _basic(f'Bạn đã giới thiệu tên là **{name}**.' if name else 'Bạn chưa cho mình biết tên. Mình nên gọi bạn là gì?')
     if re.fullmatch(r'(xin chao|chao|hello|hi)( ban| nhe| bot| chatbot)?', q):
         return _basic(f'Chào {name or "bạn"}! Mình có thể cùng bạn tìm hiểu cầu thủ, HLV và các mối liên hệ trong bóng đá Anh. Bạn muốn bắt đầu với ai hoặc CLB nào?',
                       followups=['Giới thiệu về Wayne Rooney', 'Harry Kane từng thi đấu cho những CLB nào?'])
     if re.fullmatch(r'(cam on|thanks|thank you)( ban| nhe| nhieu| rat nhieu| ban nhe)?', q):
         return _basic('Rất vui vì giúp được bạn. Khi muốn tìm hiểu tiếp, cứ hỏi nhé — mình vẫn nhớ ngữ cảnh cuộc trò chuyện này.')
+    if re.fullmatch(r'(tam biet|bye|hen gap lai)( ban| nhe)?', q):
+        return _basic('Tạm biệt bạn! Khi quay lại cuộc trò chuyện này, mình có thể tiếp tục từ ngữ cảnh đã lưu.')
+    if q in ('ok','oke','oki','duoc','dong y','uh','u','vang'):
+        return _basic('Ừ, bạn cứ hỏi tiếp nhé.')
+    if re.fullmatch(r'(ban la ai|ban ten (?:la )?gi)', q):
+        return _basic('Mình là trợ lý của dự án Premier League Graph, giúp bạn khám phá các mối liên hệ giữa cầu thủ, HLV và CLB trong kho dữ liệu bóng đá.')
+    if re.search(r'^(?:toi|minh|to|em) (?:rat )?thich (?:nghe nhac|doc sach|xem phim|du lich|choi game|xem bong da|da bong)', q):
+        return _basic('Cảm ơn bạn đã chia sẻ sở thích. Mình chuyên hỗ trợ tìm hiểu bóng đá; bạn muốn trò chuyện về đội bóng hay cầu thủ nào?')
     if q in ('ban lam duoc gi', 'ban co the lam gi', 'huong dan', 'giup toi', 'help'):
         return _basic('Mình có thể tìm các CLB một cầu thủ từng thi đấu, HLV đã dẫn dắt họ, đồng đội, chuyển nhượng và các liên hệ nhiều bước. Mình cũng giải thích PageRank, cộng đồng và hạt nhân mạng.\n\nBạn có thể hỏi tiếp bằng “còn anh ấy thì sao?”, chọn một người trong câu trả lời, hoặc yêu cầu mình nói ngắn gọn hơn. Thông tin bóng đá mình dùng đến từ kho dữ liệu lịch sử của dự án.')
     if re.search(r'(toi|minh) (?:ten la|ten)\s+', q):
-        m = re.search(r'(?:tôi|mình) (?:tên là|tên)\s+([^,.!?\n]{1,50})', question, re.I)
-        if m:
+        m = re.search(r'(?:tôi|mình|toi|minh) (?:tên là|tên|ten la|ten)\s+([^,.!?\n]{1,50})', question, re.I)
+        if m and not re.search(r'\b(?:gi|nao|khong)\b', fold(m.group(1))):
             memory['user_name'] = m.group(1).strip()
             return _basic(f'Rất vui được làm quen, {memory["user_name"]}. Mình sẽ nhớ tên bạn trong cuộc trò chuyện này.')
     if 'ten toi' in q and any(s in q for s in ('nho', 'la gi', 'biet')):
         return _basic(f'Bạn đã giới thiệu tên là **{name}**.' if name else 'Bạn chưa cho mình biết tên. Mình nên gọi bạn là gì?')
-    if any(s in q for s in ('doi toi thich la', 'toi ham mo doi nao', 'minh ham mo doi nao', 'clb yeu thich cua toi')):
-        favourite = memory.get('favourite_club')
-        return _basic(f'Bạn đã nói mình hâm mộ **{favourite}**.' if favourite else 'Bạn chưa cho mình biết CLB yêu thích. Bạn cổ vũ đội nào?')
-    favourite = re.fullmatch(r'(?:tôi|mình) (?:là fan(?: của)?|hâm mộ|cổ vũ)\s+([^,.!?\n]{2,60})[.!]*', question.strip(), re.I)
-    if favourite:
-        memory['favourite_club'] = favourite.group(1).strip()
-        return _basic(f'Mình đã nhớ bạn hâm mộ **{memory["favourite_club"]}**. Khi hỏi tiếp, bạn có thể gọi là “đội tôi thích”.')
     if any(s in q for s in ('toi vua hoi gi', 'cau hoi truoc', 'minh vua hoi gi')):
         return _basic('Câu vừa rồi bạn hỏi là: “' + turns[-1]['question'] + '”.' if turns else 'Đây là đầu cuộc trò chuyện, bạn chưa hỏi câu nào trước đó.')
     if any(s in q for s in ('dang noi ve ai', 'dang noi ve clb nao', 'ban nho gi', 'da nho gi')):
@@ -118,6 +123,23 @@ def _clarify(text, question, phrase='', candidates=()):
 
 def _resolve(question, memory, recent, graph, client):
     """Return a standalone query or a clarification. Never silently guess one result from a list."""
+    from . import paths
+    if paths.requested(question):
+        return question, None
+    comparison_question = memory.get('pending_comparison')
+    if comparison_question:
+        try:
+            named = link(graph, question)
+            # A names-only reply fills the missing comparison subjects, preserving its metric.
+            remainder = fold(question)
+            for name in named.values():
+                remainder = remainder.replace(fold(name), '')
+            if len(named)==2 and not re.search(r'choi|thi dau|dong doi|cau thu|hlv|dan dat|clb|bao nhieu|chuyen', remainder):
+                return comparison_question + '; hai bên cần so sánh: ' + ' và '.join(named.values()), None
+        except ValueError:
+            pass
+    if not memory.get('favourite_club') and preferences.replace_club_reference(question, {'favourite_club':'__CLUB__'}) != question:
+        return question, _clarify('Bạn chưa cho mình biết CLB yêu thích. Bạn viết tên đội để mình tra cứu đúng nhé.', question)
     pending = memory.get('pending')
     if pending:
         choices = pending.get('candidates') or []
@@ -131,9 +153,7 @@ def _resolve(question, memory, recent, graph, client):
                     if phrase else pending['question'] + ' ' + selected), None
     last = memory.get('last_result') or {}
     names = last.get('displayed_names') or [r['name'] for r in last.get('rows') or [] if r.get('name')]
-    q = question
-    if memory.get('favourite_club'):
-        q = re.sub(r'đội tôi thích|đội mình thích|CLB yêu thích của tôi', lambda _: memory['favourite_club'], q, flags=re.I)
+    q = preferences.replace_club_reference(question,memory)
     ordinal = re.search(r'(?:người|cầu thủ|HLV|CLB|cái tên)\s+(?:thứ\s+(\d+|hai|ba|tư|nhất)|đầu tiên)', q, re.I)
     if ordinal:
         number = {'hai': 2, 'ba': 3, 'tư': 4, 'nhất': 1}.get((ordinal.group(1) or '').lower(), ordinal.group(1) or 1)
@@ -234,15 +254,24 @@ class ConversationService:
             conv = self.store.get(ident)
             memory = deepcopy(conv['memory'])
             recent = conv['turns'][-8:]
-            result = _control(question, conv, memory)
+            result = preferences.handle(question, conv, memory, graph=graph, client=client,
+                                        linker=link, param_types=agent.param_types)
+            if result is None:
+                result = _control(question, conv, memory)
             last = memory.get('last_result')
-            q = fold(question)
+            q = fold(question).strip(' .!?')
+            evidence_request = bool(re.fullmatch(r'(?:nguon dau|bang chung dau|vi sao ban noi vay|nguon o dau|lay (?:nguon )?o dau|cho (?:toi|minh) (?:xem )?(?:nguon|bang chung)|co nguon khong)', q))
             refine = bool(last and (q in ('ngan gon hon', 'tom tat lai', 'noi ngan hon', 'chi tiet hon', 'giai thich ky hon', 'giai thich ro hon', 'nguon dau', 'bang chung dau', 'vi sao ban noi vay')
-                                  or re.match(r'^(hay |ban )?(tom tat lai|tra loi ngan gon hon|giai thich them)', q)))
+                                  or evidence_request or re.match(r'^(hay |ban )?(tom tat lai|tra loi ngan gon hon|giai thich them)', q)))
+            if result is None and evidence_request and not last:
+                result = _basic('Bạn muốn xem nguồn cho thông tin nào? Mình chưa có kết quả tra cứu trước đó trong cuộc trò chuyện này.', route='clarification')
             if result is None and refine:
                 _style(question, memory)
                 result = deepcopy(last)
-                result.update(narrative.compose(client, question, result, memory, recent))
+                if evidence_request:
+                    result.update(narrative.explain_evidence(result))
+                else:
+                    result.update(narrative.compose(client, question, result, memory, recent))
                 result['route'] = 'refine'
                 result['resolved_question'] = memory.get('last_query', question)
             if result is None:
@@ -253,22 +282,36 @@ class ConversationService:
                 if g is None:
                     result = _basic('Mình chưa kết nối được kho dữ liệu bóng đá lúc này. Bạn vẫn có thể hỏi về cách sử dụng, các chỉ số hoặc nội dung mình đã ghi nhớ.', route='unavailable')
                 else:
-                    resolved, clarification = _resolve(question, memory, recent, g, client)
-                    if clarification:
+                    try:
+                        scoped = selections.followup(preferences.replace_club_reference(question, memory), memory, recent, g)
+                    except (OSError, Neo4jError):
+                        scoped = _basic('Mình chưa truy cập được kho dữ liệu lúc này. Điều kiện của nhóm trước vẫn được giữ; bạn thử lại sau một chút nhé.', route='unavailable')
+                    resolved, clarification = (question, None) if scoped else _resolve(question, memory, recent, g, client)
+                    if scoped and scoped.get('route') in ('clarification', 'unavailable'):
+                        result = scoped
+                    elif clarification:
                         result = clarification
-                    elif client is None:
+                    elif client is None and scoped is None:
                         result = _basic('Mình đang giữ ngữ cảnh cho bạn, nhưng mô hình trả lời hiện chưa kết nối. Khi phiên Qwen3-4B sẵn sàng, bạn gửi lại câu hỏi này nhé.', route='unavailable')
                     else:
                         try:
-                            linked = params if params is not None and resolved == question else link(g, resolved)
-                            if len(linked) == 1 and re.search(r'(la ai|gioi thieu|thong tin ve|chan dung|biet them ve)', fold(resolved)):
-                                result = _profile(g, linked)
+                            if scoped:
+                                result = scoped
+                                resolved = scoped['resolved_question']
                             else:
-                                # Let the existing pipeline split multi-part questions before linking each part.
-                                result = pipeline.ask(client, g, resolved,
-                                                      params=params if params is not None and resolved == question else None)
+                                from . import paths
+                                linked = {} if paths.requested(resolved) else params if params is not None and resolved == question else link(g, resolved)
+                                if len(linked) == 1 and re.search(r'(la ai|gioi thieu|thong tin ve|chan dung|biet them ve)', fold(resolved)):
+                                    result = _profile(g, linked)
+                                else:
+                                    # Let the existing pipeline split multi-part questions before linking each part.
+                                    result = pipeline.ask(client, g, resolved,
+                                                          params=params if params is not None and resolved == question else None)
                             result['resolved_question'] = resolved
                             if result.get('ok') and result.get('route') != 'clarification':
+                                selection = selections.capture(result, g)
+                                if selection:
+                                    result['selection'] = selection
                                 if result.get('parts'):
                                     for _, part in result['parts']:
                                         if part.get('ok'):
@@ -293,6 +336,11 @@ class ConversationService:
             result.setdefault('answer_mode', 'conversation')
             result.setdefault('params', {})
             result.setdefault('notes', [])
+            if result.get('stage') == 'comparison' and not result.get('ok'):
+                memory['pending_comparison'] = question
+                result['route'] = 'clarification'
+            elif result.get('ok') and result.get('route') not in ('chat','clarification','unavailable'):
+                memory.pop('pending_comparison', None)
             if result.get('pending'):
                 memory['pending'] = result.pop('pending')
             elif result.get('route') not in ('chat', 'unavailable'):
@@ -301,6 +349,8 @@ class ConversationService:
                 if result.get('params') and result.get('route') != 'refine':
                     types = agent.param_types(g if 'g' in locals() else (graph() if callable(graph) else graph), result['params'])
                     memory['focus'] = [{'name': n, 'kind': types[k]} for k, n in result['params'].items() if k in types]
+                elif result.get('tool') == 'filter_by_count':
+                    memory['focus'] = []
                 memory['last_query'] = result.get('resolved_question', question)
                 memory['last_result'] = _rememberable(result)
             result['memory'] = {'focus': memory.get('focus', []), 'style': memory.get('style', 'normal'),

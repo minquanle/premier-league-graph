@@ -309,3 +309,48 @@ def test_web_api_passes_context_and_restores_grounded_answer(setup_chat,monkeypa
     assert second['answer_mode']=='grounded_narrative'
     restored=client.get('/api/conversations/'+first['conversation_id']).json()
     assert len(restored['turns'])==2 and restored['turns'][-1]['result']['params']=={'person':'Harry Kane'}
+
+@pytest.mark.parametrize('question', ['tôi tên là gì','mình tên gì','ten toi la gi','bạn có nhớ tên tôi không'])
+def test_name_recall_never_overwrites_user_name(tmp_path, question):
+    service=conversation.ConversationService(ConversationStore(tmp_path/'name.db'))
+    first=service.respond('Mình tên Quân')
+    result=service.respond(question,first['conversation_id'])
+    assert 'Quân' in result['answer']
+    assert service.store.get(first['conversation_id'])['memory']['user_name']=='Quân'
+
+@pytest.mark.parametrize('question', ['tạm biệt','bye','hẹn gặp lại','ok','oke','bạn là ai','bạn tên là gì'])
+def test_smalltalk_does_not_require_model_or_graph(tmp_path, question):
+    service=conversation.ConversationService(ConversationStore(tmp_path/'talk.db'))
+    graph=Mock(side_effect=AssertionError('Small talk should not load graph'))
+    result=service.respond(question,graph=graph)
+    assert result['route']=='chat'
+    graph.assert_not_called()
+
+@pytest.mark.parametrize('question', ['Nguồn đâu?','Bằng chứng đâu!','Vì sao bạn nói vậy?'])
+def test_evidence_followup_accepts_punctuation_without_new_retrieval(setup_chat, question):
+    first=send(setup_chat,'Harry Kane từng thi đấu cho các CLB nào?')
+    result=send(setup_chat,question,first['conversation_id'])
+    assert result['route']=='refine' and result['answer_mode']=='grounded_evidence'
+    assert result['sources'][0]['url']==first['sources'][0]['url']
+    assert setup_chat[3].call_count==1
+
+@pytest.mark.parametrize('question', ['Liverpool hiện tại có những cầu thủ nào?', 'HLV đang dẫn dắt Liverpool là ai?', 'Đội hình Liverpool hôm nay gồm những ai?'])
+def test_current_squad_is_not_inferred_from_historical_graph(tmp_path, question):
+    service=conversation.ConversationService(ConversationStore(tmp_path/'current.db'))
+    graph=Mock(side_effect=AssertionError('Historical edges cannot establish current squad'))
+    result=service.respond(question,graph=graph)
+    assert result['route']=='clarification' and 'hiện tại' in result['answer']
+    graph.assert_not_called()
+
+@pytest.mark.parametrize('question', ['Nguồn ở đâu?', 'Cho tôi xem bằng chứng', 'Lấy ở đâu?', 'Có nguồn không?'])
+def test_evidence_paraphrases_reuse_previous_facts(setup_chat, question):
+    first=send(setup_chat,'Harry Kane từng thi đấu cho các CLB nào?')
+    result=send(setup_chat,question,first['conversation_id'])
+    assert result['route']=='refine'
+    assert setup_chat[3].call_count==1
+
+
+def test_unknown_favourite_reference_asks_before_retrieval(setup_chat):
+    result=send(setup_chat,'Những ai từng thi đấu cho đội tôi thích?')
+    assert result['route']=='clarification' and 'CLB yêu thích' in result['answer']
+    setup_chat[3].assert_not_called()

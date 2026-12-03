@@ -227,6 +227,10 @@ NOT_FOOTBALL = re.compile(r'\b(code|python|javascript|java|sql|lap trinh|thuat t
 def out_of_scope(graph, question, params, out):
     """A plain, immediate answer for questions outside the graph, with questions that would work instead."""
     q = fold(question)
+    if re.search(r'\b(?:ngay nao|ngay may|thang nao|nam nao|khi nao|bao gio|luc nao|thoi diem nao|tu khi nao)\b',q) and re.search(r'chuyen|gia nhap|ky hop dong|cho muon|bo nhiem|sa thai|gia han|dan dat|roi|den|thi dau',q):
+        return {**out,'ok':False,'stage':'unsupported','reason':'event_date',
+                'message':'Kho dữ liệu hiện chưa lưu ngày chính xác của sự kiện này. Các mốc thời gian gắn với quan hệ là ngày đăng bài báo, nên mình không thể dùng chúng để khẳng định ngày chuyển nhượng, ký hợp đồng hoặc bổ nhiệm. Mình có thể tra cứu quan hệ và các bài báo làm bằng chứng để bạn kiểm tra thêm.',
+                'followups':suggestions(graph,params)}
     if not re.search(r'\w', q):
         return {**out, 'ok': False, 'stage': 'out_of_scope',
                 'message': 'Bạn muốn hỏi gì về cầu thủ, HLV hay CLB? Bạn có thể thử một trong các câu dưới đây.',

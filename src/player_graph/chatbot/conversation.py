@@ -128,7 +128,8 @@ def _control(question, conversation, memory):
 
 # "Wayne Rooney là ai?" asks for a portrait; "Đồng đội của Wayne Rooney là ai?" asks for a relation.
 RELATION_WORDS = re.compile(r'\b(dong doi|hlv|huan luyen|clb|cau lac bo|doi bong|dai dien|chi trich|chuyen|thi dau|choi cho|'
-                            r'dan dat|cau thu|hoc tro|bo nhiem|sa thai|cho muon|gia han|xung dot|mau thuan|dam phan)\b')
+                            r'dan dat|cau thu|hoc tro|bo nhiem|sa thai|cho muon|gia han|xung dot|mau thuan|dam phan|'
+                            r'agent|nguoi dai dien|than chu)\b')
 
 
 def _clarify(text, question, phrase='', candidates=()):
@@ -335,7 +336,7 @@ class ConversationService:
                                             part.update(narrative.compose(client, part['question'], part, memory, recent))
                                     result['answer'] = '\n\n'.join(p.get('answer') or p.get('message', '') for _, p in result['parts'])
                                     result['answer_mode'] = 'grounded_narrative'
-                                elif result.get('route') not in ('global', 'compare', 'why'):
+                                elif result.get('route') not in ('global', 'compare', 'why', 'confirm'):
                                     result.update(narrative.compose(client, question, result, memory, recent))
                                 else:
                                     result['answer_mode'] = 'grounded_narrative'

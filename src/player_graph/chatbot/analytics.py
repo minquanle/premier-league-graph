@@ -117,7 +117,10 @@ Only use supplied canonical parameters. No code, no other tools. If unsupported 
     if name in WHOLE_GRAPH and params:
         raise ValueError('This tool supports the whole graph only, not an entity-scoped analysis')
     if name == 'filter_by_count':
-        return name, aggregation.validate(args), r
+        args = aggregation.validate(args)
+        if not aggregation.fits(question):
+            raise ValueError('The count filter does not match what the question asks')
+        return name, args, r
     if any(value not in params.values() for value in args.values()):
         raise ValueError('Tool argument not supplied by entity linker')
     return name, args, r

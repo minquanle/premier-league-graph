@@ -49,13 +49,18 @@ def _previous(memory, recent, graph):
 
 def followup(question, memory, recent, graph):
     q = fold(question)
-    explicit_ref = bool(re.search(SET_REFERENCE, q))
+    # "Salah thuộc cộng đồng nào, ai là cốt lõi của nhóm đó?" names its own group: not a previous set.
+    explicit_ref = bool(re.search(SET_REFERENCE, q)) and not re.search(r'cong dong|thuoc nhom|nhom nao', q)
     parallel = bool(re.match(r'^(?:vay |the )?con\b', q))
     if not explicit_ref and not parallel:
         return None
     selection = _previous(memory, recent, graph)
     if selection is None:
         return _clarify(question, 'Bạn muốn lọc trong nhóm nào vừa nhắc tới? Bạn có thể nói lại điều kiện của nhóm đó.') if explicit_ref else None
+    if parallel and not explicit_ref and selection['kind'] != 'count_filter' and not selection.get('constraints'):
+        # "Còn Tottenham thì sao?" after a plain question asks the same question about Tottenham (ellipsis,
+        # resolved by the conversation layer); it repeats a filter only when the previous answer was filtered.
+        return None
     try:
         params = link(graph, question)
     except ValueError as error:

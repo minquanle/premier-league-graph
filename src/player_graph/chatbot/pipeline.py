@@ -5,6 +5,7 @@ the plan with the number of entities reached after each hop, the automatic check
 the answer rows bound to their news evidence, and the edges to draw.
 """
 import re
+import unicodedata
 
 from . import agent, aggregation, communities, portrait, comparison, paths
 from .progress import report
@@ -74,6 +75,19 @@ def split_compound(question):
     head = question[:found[0].start()].strip() or 'Kể tên'
     tail = question[found[-1].end():].strip()
     return [' '.join(x for x in (head, question[m.start():m.end()], tail) if x) for m in found]
+
+
+MIXED_TARGETS = re.compile(r'((?:nhung\s+)?ai)\s+(?:va|cung|lan)\s+((?:nhung\s+)?(?:doi bong|doi|clb|cau lac bo)\s+nao)')
+
+
+def split_mixed(question):
+    """'X chỉ trích những ai và những đội nào?' -> one question for people, one for clubs (a plan returns one type)."""
+    question = unicodedata.normalize('NFC', question)
+    m = MIXED_TARGETS.search(fold(question))
+    if not m:
+        return None
+    head, tail = question[:m.start()], question[m.end():]
+    return [head + question[m.start(1):m.end(1)] + tail, head + question[m.start(2):m.end(2)] + tail]
 
 
 def split_questions(question):
@@ -190,7 +204,7 @@ NOT_STORED = [
      'số tiền chuyển nhượng hay tiền lương'),
 ]
 FOOTBALL = re.compile(r'\b(bong da|cau thu|hlv|huan luyen|clb|cau lac bo|doi bong|doi hinh|chuyen nhuong|dong doi|premier|'
-                      r'ngoai hang|tran dau|mua giai|giai dau|mang|pagerank|cong dong|hat nhan|k-core|hop dong|cho muon|'
+                      r'ngoai hang|tran dau|mua giai|giai dau|mang (?:dong doi|quan he|luoi)|pagerank|cong dong|hat nhan|k-core|hop dong|cho muon|'
                       r'sa thai|bo nhiem|dan dat|thi dau|tien dao|thu mon|hau ve|tien ve|chi trich|nguoi dai dien|football|club|player|coach)\b')
 SCOPE = ('Mình trả lời về mạng quan hệ bóng đá Anh trong kho dữ liệu: cầu thủ từng thi đấu cho CLB nào, HLV nào dẫn dắt ai, '
          'đồng đội, chuyển nhượng, ai chỉ trích ai, và các chỉ số mạng như PageRank hay cộng đồng.')
@@ -206,9 +220,21 @@ def suggestions(graph, params):
     return ['Harry Kane từng thi đấu cho những CLB nào?', 'Ai có PageRank cao nhất trong mạng đồng đội?']
 
 
+# Requests for something other than football facts ("viết code Python…"); "mảng" (array) is not "mạng" (network).
+NOT_FOOTBALL = re.compile(r'\b(code|python|javascript|java|sql|lap trinh|thuat toan|ham so|bai tho|cong thuc nau)\b')
+
+
 def out_of_scope(graph, question, params, out):
     """A plain, immediate answer for questions outside the graph, with questions that would work instead."""
     q = fold(question)
+    if not re.search(r'\w', q):
+        return {**out, 'ok': False, 'stage': 'out_of_scope',
+                'message': 'Bạn muốn hỏi gì về cầu thủ, HLV hay CLB? Bạn có thể thử một trong các câu dưới đây.',
+                'followups': suggestions(graph, params)}
+    if not params and NOT_FOOTBALL.search(q):
+        return {**out, 'ok': False, 'stage': 'out_of_scope',
+                'message': 'Câu hỏi này nằm ngoài phạm vi của mình. ' + SCOPE + ' Bạn có thể thử một trong các câu dưới đây.',
+                'followups': suggestions(graph, params)}
     if any(cue in q for cue in ANALYTICS_CUES) or communities.is_global(question, params):
         return None
     missing = next((label for pattern, label in NOT_STORED if re.search(pattern, q)), None)
@@ -234,6 +260,35 @@ RELATION_VI = {'DISMISSED_MANAGER': 'sa thải', 'RESIGNED_FROM': 'từ chức t
                'LOANED_TO': 'được cho mượn tới', 'EXTENDED_CONTRACT_WITH': 'gia hạn hợp đồng với', 'CRITICIZES': 'chỉ trích',
                'CONFLICTS_WITH': 'có xung đột với', 'NEGOTIATES_TO_SIGN': 'đàm phán chiêu mộ', 'TRANSFERRED_TO': 'chuyển tới',
                'MANAGES': 'dẫn dắt', 'PLAYS_FOR': 'thi đấu cho', 'REPRESENTS': 'là người đại diện của'}
+
+
+CONFIRM = re.compile(r'\b(xac nhan|co phai|phai khong|dung khong|co dung|co that|that su|hay khong|hay chua|co tung\b.*\b(?:khong|chua))\b')
+CONFIRM_RELATIONS = [(r'choi cho|thi dau cho|khoac ao|choi o|thi dau o', 'PLAYS_FOR', 'từng thi đấu cho'),
+                     (r'dan dat|huan luyen|cam quan|lam hlv', 'MANAGES', 'từng dẫn dắt'),
+                     (r'sa thai', 'DISMISSED_MANAGER', 'từng bị sa thải bởi'),
+                     (r'cho muon', 'LOANED_TO', 'từng được cho mượn tới'),
+                     (r'chuyen (?:den|sang|toi)|gia nhap', 'TRANSFERRED_TO', 'từng chuyển tới')]
+
+
+def confirm(graph, question, params, out):
+    """"Xác nhận giúp tôi là X từng chơi cho Y": a direct yes or no from one person-club edge, or None."""
+    q = fold(question)
+    if not CONFIRM.search(q) or len(params) != 2:
+        return None
+    types = agent.param_types(graph, params)
+    person = next((v for k, v in params.items() if types.get(k) == 'Person'), None)
+    club = next((v for k, v in params.items() if types.get(k) == 'Club'), None)
+    relation = next(((rel, vi) for cue, rel, vi in CONFIRM_RELATIONS if re.search(cue, q)), None)
+    if not (person and club and relation):
+        return None
+    rel, vi = relation
+    rows = graph.run(f'''MATCH (p:Person {{canonical_name: $person}})-[r:{rel}]-(c:Club {{canonical_name: $club}})
+        RETURN count(r) AS count''', {'person': person, 'club': club})
+    found = bool(rows and rows[0]['count'])
+    answer = (f'Có. Kho dữ liệu ghi nhận **{person}** {vi} **{club}**.' if found else
+              f'Không. Kho dữ liệu không ghi nhận **{person}** {vi} **{club}**, nên mình không thể xác nhận điều này.')
+    return {**out, 'ok': True, 'route': 'confirm', 'rows': [], 'answer': answer, 'confirmed': found,
+            'edges': [(person, rel, club)] if found else [], 'answer_mode': 'grounded_narrative'}
 
 
 def why(graph, question, params, out):
@@ -278,6 +333,31 @@ def why(graph, question, params, out):
                if sources else '')
     return {**out, 'ok': True, 'route': 'why', 'rows': [{'name': r['object'], **r} for r in rows], 'sources': sources,
             'answer': answer, 'edges': [(r['subject'], r['relation'], r['object']) for r in rows], 'answer_mode': 'grounded_narrative'}
+
+
+NOT_NAMES = {'clb', 'hlv', 'ngoai', 'hang', 'anh', 'premier', 'league', 'epl', 'ai', 'cau', 'doi', 'nhung', 'trong',
+             'co', 'toi', 'ban', 'neu', 'vi', 'tai', 'khi', 'hay', 'liet', 'cho', 'so', 'top', 'mang', 'pagerank',
+             'wikidata', 'leiden', 'xac', 'tinh', 'tim', 'ke'}
+RELATION_CUE = re.compile(r'choi|thi dau|khoac ao|dan dat|huan luyen|dong doi|sa thai|chi trich|chuyen|cho muon|'
+                          r'dai dien|bo nhiem|clb|cau lac bo|doi bong|cau thu|hlv')
+
+
+def unlinked_name(question):
+    """A capitalised name the linker could not resolve ("Johnny Bravoson từng…"), or None.
+
+    Only for football questions; a single capitalised word opening the sentence is just sentence case."""
+    if not RELATION_CUE.search(fold(question)):
+        return None
+    words = re.findall(r'[^\W\d_]+', unicodedata.normalize('NFC', question))
+    runs, run = [], []
+    for i, w in enumerate(words + ['.']):
+        if w[0].isupper() and fold(w) not in NOT_NAMES:
+            run.append((i, w))
+            continue
+        if run and (len(run) >= 2 or run[0][0] > 0):
+            runs.append([w for _, w in run])
+        run = []
+    return ' '.join(max(runs, key=len)) if runs else None
 
 
 def route(question, params):
@@ -337,7 +417,7 @@ def _tool_edges(graph, name, rows):
 def ask(client, graph, question, params=None):
     if paths.requested(question):
         return {'question':question,'notes':[],**paths.execute(graph,question)}
-    parts = (split_compound(question) or split_questions(question)) if params is None else None
+    parts = (split_compound(question) or split_questions(question) or split_mixed(question)) if params is None else None
     if parts:
         # One plan returns one kind of answer: ask each part on its own and show them together.
         results = [(part, ask(client, graph, part)) for part in parts]
@@ -377,6 +457,9 @@ def ask(client, graph, question, params=None):
         return compare(graph, question, params, years, out)
     if params and WHY.search(fold(question)):
         return why(graph, question, params, out)
+    confirmed = confirm(graph, question, params, out) if params else None
+    if confirmed:
+        return confirmed
     out['route'] = route(question, params)
     if years and out['route'] != 'planner':
         # Community summaries and the network tools describe the whole period at once.
@@ -421,6 +504,12 @@ def ask(client, graph, question, params=None):
         try:
             name, args, _ = choose_tool(client, question, params)
         except (ValueError, KeyError, TypeError):
+            unknown = unlinked_name(question) if not params else None
+            if unknown:
+                return {**out, 'ok': False, 'stage': 'linking', 'unknown_name': unknown,
+                        'message': f'Mình không tìm thấy **{unknown}** trong kho dữ liệu, nên không có thông tin để trả lời. '
+                                   'Bạn kiểm tra lại chính tả hoặc thử tên đầy đủ nhé.',
+                        'followups': suggestions(graph, params)}
             if not params:
                 return {**out, 'ok': False, 'stage': 'analytics',
                         'message': 'Mình chưa có dữ liệu hoặc công cụ phù hợp để trả lời câu này. '

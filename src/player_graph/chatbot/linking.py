@@ -30,6 +30,8 @@ NICKNAMES = {
     'hùm xám': 'Bayern Munich', 'bayern': 'Bayern Munich',
     'bà đầm già': 'Juventus', 'juve': 'Juventus', 'psg': 'Paris Saint-Germain',
     'cr7': 'Cristiano Ronaldo', 'kdb': 'Kevin De Bruyne', 'degea': 'David de Gea',
+    # First names and short forms that, in English football, mean one person.
+    'pep': 'Pep Guardiola', 'mou': 'José Mourinho', 'sir alex': 'Alex Ferguson',
 }
 # Typo tolerance for capitalised names that match nothing exactly: accept one clear winner, ask otherwise.
 FUZZY_ACCEPT, FUZZY_ASK = 90, 82
@@ -162,6 +164,12 @@ def link(graph, question, corrections=None):
         same=sorted({a for a in candidates if a[:2]==c[:2]}, key=lambda a: -degree.get(a[2], 0))
         # A full canonical mention wins over another person's surname/alias (Valencia vs Antonio Valencia).
         exact = [a for a in same if fold(a[2]) == q[c[0]:c[1]]]
+        # A one-word name ("Ronaldo") that is also part of a better-known person's name is ambiguous.
+        rivals = [a for a in same if a not in exact and a[3] == 'Person']
+        if (len(exact) == 1 and exact[0][3] == 'Person' and ' ' not in exact[0][2] and rivals
+                and degree.get(rivals[0][2], 0) >= degree.get(exact[0][2], 0)):
+            raise ValueError('Tên chưa rõ: ' + question[c[0]:c[1]] + ' (có thể là: '
+                             + ', '.join(a[2] for a in [*rivals[:3], exact[0]]) + ')')
         if len(exact) == 1:
             same = exact
             c = exact[0]

@@ -403,6 +403,10 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     plan, error, unsupported = _try_plan(first, types)
     if error:
         attempts[0]['error'] = error
+    if plan:
+        plan, corrected = verify.fix_directions(plan, question, params)
+        if corrected:
+            attempts[0]['corrected'] = 'criticism direction'
     rows, problems = assess(plan) if plan else (None, [f'V0: {error}'] if error else [])
     fast = {'plan': plan, 'problems': problems, 'unsupported': unsupported}
     escalated = False
@@ -420,6 +424,7 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
         if error2:
             attempts[-1]['error'] = error2
         if plan2:
+            plan2, _ = verify.fix_directions(plan2, question, params)
             rows2, problems2 = assess(plan2)
             # Replace a valid fast plan only by a strictly less suspicious one (on the dev set a tie
             # rule swapped two right fast plans for wrong ones and fixed none).

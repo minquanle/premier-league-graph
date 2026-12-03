@@ -43,13 +43,14 @@ FAMILY = {
     'contract_extended_with': 'EXTEND', 'players_extended_by': 'EXTEND',
     'clubs_negotiating_for': 'NEGOTIATE', 'negotiation_targets': 'NEGOTIATE',
     'conflicts_with': 'CONFLICT',
+    'transfer_flow_to': 'FLOW', 'transfer_flow_from': 'FLOW',
 }
 CUES = {
     'TEAM': r'đồng đội|chơi cùng|sát cánh',
     'COACHED': r'học trò|dưới quyền|huấn luyện',
     'PLAYS': r'chơi cho|khoác áo|thi đấu cho|cầu thủ của',
     'CRIT': r'chỉ trích|chê bai',
-    'AGENT': r'người đại diện|đại diện cho',
+    'AGENT': r'người đại diện|đại diện cho|\bagent\b',
     'LOAN': r'cho mượn|theo dạng mượn',
     'APPOINT': r'bổ nhiệm',
     'DISMISS': r'sa thải|sa\-thải',
@@ -114,6 +115,9 @@ def check_plan(plan, question, params, types, roles, hops, rows=None):
         # "huấn luyện" also describes managing a club; only "học trò"/"dưới quyền" insist on the player-coach link.
         if family == 'COACHED' and 'MANAGES' in families and not re.search(r'học trò|dưới quyền', q):
             continue
+        # "Cầu thủ của Southampton chuyển sang CLB nào" is what a transfer-flow hop counts.
+        if family == 'PLAYS' and 'FLOW' in families:
+            continue
         problems.append(f'V3: the question says "{found.group()}" but no hop of that relation is in the plan')
     want = expected_answer(question)
     end = hops[plan['chains'][0]['hops'][-1]][3]
@@ -126,3 +130,45 @@ def check_plan(plan, question, params, types, roles, hops, rows=None):
         if empty and not re.search(EXISTENCE, q):
             problems.append('V4: the plan returns nothing; check relation directions and hops')
     return problems
+
+
+# Who is criticised: "ai chỉ trích X", "X bị ai chỉ trích" make X the target; "X chỉ trích ai" makes X the critic.
+# The fast planner reverses the passive form, so the first hop from a named person is corrected here,
+# only between hops with the same input and output types.
+TO_TARGET = {'criticized_targets': 'critics_of'}
+TO_CRITIC = {v: k for k, v in TO_TARGET.items()}
+WHO = r'(?:những\s+)?(?:ai|người nào|nhân vật nào|cầu thủ nào|hlv nào|huấn luyện viên nào|cựu cầu thủ nào)'
+
+
+def _critic_role(name, q):
+    """'target', 'critic' or None for the person `name` in the lower-cased question `q`."""
+    for mention in dict.fromkeys((name.lower(), name.lower().split()[-1])):
+        at = q.find(mention)
+        if at < 0:
+            continue
+        before, after = q[:at], q[at + len(mention):]
+        if re.search(r'chỉ trích\s+(?:cả\s+)?$', before):
+            return 'target'
+        if re.match(r'\s*(?:đã\s+)?(?:từng\s+)?(?:bị|được)\s+' + WHO + r'[^?.,;]{0,20}?chỉ trích', after):
+            return 'target'
+        if re.match(r'\s*(?:đã\s+)?(?:từng\s+)?chỉ trích', after):
+            return 'critic'
+        return None
+    return None
+
+
+def fix_directions(plan, question, params):
+    """The plan with reversed criticism hops corrected, and whether anything changed."""
+    import copy
+    import unicodedata
+    q = unicodedata.normalize('NFC', question).lower()
+    fixed, changed = copy.deepcopy(plan), False
+    for chain in fixed.get('chains') or []:
+        if not chain.get('hops') or chain.get('from') not in params:
+            continue
+        role = _critic_role(params[chain['from']], q)
+        swap = TO_TARGET if role == 'target' else TO_CRITIC if role == 'critic' else {}
+        if chain['hops'][0] in swap:
+            chain['hops'][0] = swap[chain['hops'][0]]
+            changed = True
+    return fixed, changed

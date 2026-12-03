@@ -60,6 +60,21 @@ def validate(args):
     return args
 
 
+# A count filter answers only questions that ask for a number or a ranking, about a relation it counts.
+COUNT_CUE = re.compile(r'\d|\b(?:mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+(?:clb|doi|cau lac bo|cau thu|hlv|nguoi)\b'
+                       r'|\bnhieu\b|\bit\b.{0,25}\bnhat\b|bao nhieu|\btop\b|xep hang|hang dau|toi da|toi thieu|tro len|tro xuong|\bmoc\b')
+# Relations the count metrics do not cover: "bị sa thải nhiều lần nhất" is not "dẫn dắt nhiều CLB nhất".
+OTHER_RELATIONS = re.compile(r'sa thai|chi trich|chuyen nhuong|chuyen den|chuyen sang|cho muon|dai dien|'
+                             r'bo nhiem|dam phan|xung dot|mau thuan|ky hop dong|ban cho|mua ')
+
+
+def fits(question):
+    """True when the question asks for a number or a ranking over a counted relation, so a model-chosen count
+    filter is not standing in for a lookup of a name the linker did not find ("Johnny Bravoson từng chơi…")."""
+    q = fold(question)
+    return bool(COUNT_CUE.search(q) and not OTHER_RELATIONS.search(q))
+
+
 def parse(question):
     """Recognize common unambiguous quantifiers; other paraphrases use the tool selector."""
     q = fold(question)

@@ -1,0 +1,15 @@
+Test receipt - premier-league-graph
+Code commit: b4bc0788040ad827794aaa7cc00570630962db04
+Uncommitted changes at run time (documentation only, no source or test files):
+   M README.md
+   M docs/TIEN_DO.md
+   M reports/arxiv/main.tex
+  ?? docs/HUONG_DAN_TRINH_BAY.md
+  ?? reports/arxiv/test_receipt_b4bc078.txt
+Run at: 2026-12-05 20:07 +0700
+Environment: Python 3.11.9, pytest 9.2.0, project .venv (underthesea==9.5.0 installed from requirements.lock.txt before the run)
+Command: python -m pytest -q
+
+........................................................................ [ 90%]
+................................................                         [100%]
+480 passed in 39.45s

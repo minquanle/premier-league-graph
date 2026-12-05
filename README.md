@@ -8,17 +8,17 @@ Graph chính do Qwen3-4B đã fine-tune trích xuất, rồi lọc bằng Wikida
 
 | Chỉ tiêu | Giá trị |
 |---|---|
-| Bài báo đóng góp | 6.219 (5.331 tiếng Việt, 888 tiếng Anh) |
-| Nút | 2.506: 2.260 người và 246 Club; nhãn gồm 2.017 Player, 271 Coach, 32 Agent (61 người vừa là Player vừa là Coach) |
+| Bài báo đóng góp | 6.169 (5.291 tiếng Việt, 878 tiếng Anh); 37.247 liên kết cạnh–bài |
+| Nút | 2.506: 2.260 người và 246 Club. Vai trò gốc trong `dataset/graph/nodes.csv`: 1.950 chỉ Player, 210 chỉ Coach, 69 cả hai, 31 chưa có vai trò. Khi nạp Neo4j, nhãn `Player`/`Coach`/`Agent` được suy từ các cạnh người đó tham gia (không có cạnh phù hợp thì dùng cột `roles`), nên bản nạp từ `dataset/` có 2.014 `Player`, 272 `Coach`, 32 `Agent`, 58 người mang cả `Player` và `Coach`: đây là phép đếm khác với vai trò gốc |
 | Cạnh trích từ báo | 5.074, thuộc 12 loại quan hệ; 52,8% có từ 2 bằng chứng trở lên |
-| Nút có mã Wikidata | 2.461/2.506 |
+| Nút có mã Wikidata | 2.461/2.506 (còn 27 người và 18 CLB chưa có QID) |
 | Cạnh suy diễn, đếm riêng | 54.886 `TEAMMATE_OF`, 7.570 `PLAYED_UNDER`, 3.350 `TRANSFER_FLOW` |
-| Mạng đồng đội | 1.783 người; thế giới nhỏ σ = 10,49 (L = 2,43 so với 2,08 ngẫu nhiên; C = 0,42 so với 0,03); lõi chính 43-core gồm 665 người |
+| Mạng đồng đội | 1.783 người; thế giới nhỏ σ = 10,49 (L = 2,43 so với 2,08 ngẫu nhiên; C = 0,423 so với 0,035); lõi chính 43-core gồm 665 người |
 | Độ chính xác | **93,1%** (KTC 95%: 90,8–95,5%), chấm bằng LLM-as-judge (Claude Opus 5.5) đối chiếu bài báo gốc, ước lượng phân tầng: 4.300 cạnh giữ lại từ bản trước lọc đúng 92,5% (347 cạnh mẫu), 774 cạnh thêm mới đúng 96,7% (150 cạnh mẫu). Bản trước lọc `student_4b_v1` (4.924 cạnh) đúng 86,2%. Dữ liệu chấm trong `dataset/evaluation/` |
 
 **So sánh với graph do Qwen3-14B trích xuất** (`student_v4`): 2.147 nút, 5.111 cạnh, độ chính xác 94,0% (KTC 95%: 89,0–96,8%) trên mẫu 150 cạnh chấm nội bộ. F1 trích xuất trên 200 câu test của 14B là 0,695/0,775 (strict/lenient), của 4B là 0,629/0,681. Hai graph được chấm theo hai cách khác nhau nên không so trực tiếp được; trên phần cạnh chung, hai cách cho kết quả gần nhau (97,1% và 94,6%). Bản `main_v7` (nhãn của mô hình thầy) chỉ dùng để so sánh: 2.225 nút, 5.199 cạnh.
 
-12 loại quan hệ: `PLAYS_FOR`, `MANAGES`, `TRANSFERRED_TO`, `LOANED_TO`, `EXTENDED_CONTRACT_WITH`, `NEGOTIATES_TO_SIGN`, `APPOINTED_MANAGER_OF`, `DISMISSED_MANAGER`, `RESIGNED_FROM`, `REPRESENTS`, `CRITICIZES`, `CONFLICTS_WITH`. Mỗi cạnh lưu câu bằng chứng nguyên văn, bài báo nguồn, ngôn ngữ và trạng thái (đã xảy ra, tin đồn, phủ định, giả định).
+12 loại quan hệ: `PLAYS_FOR`, `MANAGES`, `TRANSFERRED_TO`, `LOANED_TO`, `EXTENDED_CONTRACT_WITH`, `NEGOTIATES_TO_SIGN`, `APPOINTED_MANAGER_OF`, `DISMISSED_MANAGER`, `RESIGNED_FROM`, `REPRESENTS`, `CRITICIZES`, `CONFLICTS_WITH`. Mỗi khẳng định trích xuất có câu bằng chứng nguyên văn, bài báo nguồn, ngôn ngữ và trạng thái (đã xảy ra, tin đồn, phủ định, giả định); graph chỉ giữ các quan hệ ở trạng thái đã xảy ra.
 
 ## Pipeline
 
@@ -113,7 +113,7 @@ Sao chép `.env.example` thành `.env`, điền endpoint tương thích OpenAI c
 
 1. Mở Docker Desktop, chạy `docker compose up -d` trong thư mục dự án; Neo4j không tự bật cùng Docker.
 2. Mở http://localhost:7474/browser/, đăng nhập `bolt://localhost:7687` bằng tài khoản trong `.env`.
-3. Chạy các truy vấn trong `queries/main.cypher`, bắt đầu bằng `CALL db.schema.visualization()`. Luôn giữ `LIMIT`: cơ sở dữ liệu có 51.962 nút, phần lớn là câu bằng chứng và bài báo.
+3. Chạy các truy vấn trong `queries/main.cypher`, bắt đầu bằng `CALL db.schema.visualization()`. Luôn giữ `LIMIT`: khi nạp từ `dataset/` bằng `scripts/load_dataset.py`, cơ sở dữ liệu có 45.922 nút (2.506 thực thể, 6.169 `SourceArticle`, 37.247 `ExtractionAssertion`); bản dựng đầy đủ bằng `import-neo4j` giữ thêm câu bằng chứng nên lớn hơn.
 
 ## Giao diện web (hỏi đáp là trung tâm)
 

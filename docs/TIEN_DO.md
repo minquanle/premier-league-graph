@@ -1,10 +1,16 @@
-# Tiến độ Player Graph (cập nhật 06/11/2026)
+# Tiến độ Player Graph
 
 Ghi chú để tiếp tục công việc nếu tắt máy hoặc mở phiên mới. Các số liệu chi tiết nằm trong `reports/` và `data/*/summary.json`.
 
-## Trạng thái mới nhất (06/11)
+## Trạng thái cuối (nộp bài, commit `b4bc078`)
 
-Graph chính để nộp là `student_v4`: Qwen3-14B trên 6.843 đoạn, có lọc Wikidata (`--confirm-clubs`). 2.147 nút, 5.111 cạnh, 12 loại, đã nạp Neo4j cùng cạnh suy diễn. Mẫu 150 cạnh chấm nội bộ: 94,0–97,2%; còn thiếu người chấm độc lập (`reports/sample_student_v4_blank.csv`). Bảng dưới là lịch sử đến 04/11, khi `main_v7` còn là ứng viên.
+Graph chính để nộp là `student_4b_v2`: Qwen3-4B fine-tune bằng LoRA trích xuất toàn bộ 6.843 đoạn, rồi lọc bằng Wikidata. 2.506 nút, 5.074 cạnh, 12 loại quan hệ, 6.169 bài đóng góp; độ chính xác ước lượng 93,1% (KTC 95%: 90,8–95,5%) do LLM chấm, chưa có người chấm độc lập. Bộ dữ liệu công bố nằm trong `dataset/` (xem `dataset/summary.json`). `student_v4` (Qwen3-14B) chỉ còn là bản đối chứng, vì vượt giới hạn 9B của đề, lưu trong `dataset/comparison_14b/`. Ứng dụng hỏi đáp ở commit `b4bc078` đạt 480/480 kiểm thử phần mềm.
+
+Các mục bên dưới là nhật ký lịch sử đến 06/11/2026, giữ lại để tra cứu.
+
+## Trạng thái ngày 06/11 (lịch sử)
+
+Khi đó, graph dự kiến nộp là `student_v4`: Qwen3-14B trên 6.843 đoạn, có lọc Wikidata (`--confirm-clubs`). 2.147 nút, 5.111 cạnh, 12 loại, đã nạp Neo4j cùng cạnh suy diễn. Mẫu 150 cạnh chấm nội bộ: 94,0–97,2%; còn thiếu người chấm độc lập (`reports/sample_student_v4_blank.csv`). Bảng dưới là lịch sử đến 04/11, khi `main_v7` còn là ứng viên.
 
 ## Trạng thái hiện tại
 

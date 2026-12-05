@@ -1,6 +1,6 @@
 # Hướng dẫn trình bày và demo
 
-Kịch bản cho buổi bảo vệ: trình bày theo bộ slide 47 trang (mỗi trang một ý, lời nói nằm trong ghi chú người nói của từng slide), demo 5 phút theo slide 46, và các câu hỏi có thể gặp. Mọi số liệu dưới đây lấy từ `dataset/` và đã được đối chiếu lại; mọi câu demo đã chạy thử trên graph nạp từ `dataset/` (commit `b4bc078`).
+Kịch bản cho buổi bảo vệ theo đề: 20 phút trình bày, 5 phút demo, 5 phút hỏi đáp. Bộ slide có 48 slide trình bày, đi đúng thứ tự thang điểm (mỗi slide một ý, lời nói nằm trong ghi chú người nói); 11 slide sau slide "Phụ lục" chỉ mở khi được hỏi. Mọi số liệu dưới đây lấy từ `dataset/` và đã được đối chiếu lại; mọi câu demo đã chạy thử trên graph nạp từ `dataset/` (commit `b4bc078`).
 
 ## 1. Chuẩn bị trước buổi (30 phút trước)
 
@@ -11,23 +11,31 @@ Kịch bản cho buổi bảo vệ: trình bày theo bộ slide 47 trang (mỗi 
 5. Mở sẵn hai ảnh dự phòng: `reports/arxiv/figures/app_qa.png` và `reports/arxiv/figures/app_portrait.png`.
 6. Tùy chọn: `.\.venv\Scripts\python.exe -m pytest -q` phải ra `480 passed`. Nếu báo thiếu `underthesea`, cài lại theo `requirements.lock.txt`.
 
-## 2. Trình bày 20 phút
+## 2. Trình bày 20 phút, theo thang điểm
 
-Mỗi slide chỉ có một ý và ít chữ, nên khoảng 25 giây một slide. Lời cần nói cho từng slide nằm trong ghi chú người nói.
+Tổng khoảng 19 phút 20 giây, dư 40 giây. Slide ngăn phần (5, 20, 30) chỉ cần nói một câu. Lời đầy đủ nằm trong ghi chú người nói.
 
-| Slide | Phần | Thời gian | Ý chính cần nói |
-|---|---|---|---|
-| 1–3 | Mở đầu, đạt đề bài, pipeline | 1,5 phút | 2.506 nút, 5.074 cạnh, 12 loại quan hệ, 93,1%, Qwen3-4B. Gemini 3 Flash chỉ tạo nhãn. |
-| 4–6 | Dữ liệu | 1,5 phút | 28.746 bài ứng viên → 6.576 bài sạch → 6.169 bài đóng góp cạnh. VnExpress chiếm 85%. |
-| 7–13 | Lược đồ và trích xuất | 3 phút | 12 loại cạnh có chiều; vai trò gốc 1.950 / 210 / 69 / 31. F1 lenient 0,357 → 0,681. Mỗi cạnh truy ngược về bài báo. |
-| 14–20 | Liên kết và chất lượng | 3 phút | 2.461/2.506 nút có QID. 86,2% → 93,1% (KTC 90,8–95,5%). Ví dụ Igor Thiago. Bộ lọc: −2.042, −147, −230, +774. |
-| 21–33 | Phân tích mạng | 5 phút | Mạng trích từ báo gần như hai phía; σ = 10,49; Leiden 10 cụm, NMI 0,569; 43-core 665 người; Lukaku, Milner, Ranieri. |
-| 34–43 | Hỏi đáp | 4 phút | Lập kế hoạch 21/24 so với Text2Cypher 12/24; V0–V5; suy nghĩ có chọn lọc; 96 và 97/100 khi tên cho sẵn; ngày đăng không phải ngày sự kiện. |
-| 44–47 | Ba phép đo, hạn chế, demo, kết | 2 phút | Ba con số không gộp thành một điểm; ba hạn chế; chuyển sang demo. |
+| Slide | Mục trong đề | Điểm | Thời gian | Ý chính cần nói |
+|---|---|---|---|---|
+| 1–4 | Mở đầu: đạt đề, nội dung, pipeline | | 1:35 | 2.506 nút, 5.074 cạnh, 12 loại, 93,1%, Qwen3-4B; ba phần theo đề. |
+| 5–7 | 1. Thu thập và lựa chọn dữ liệu | 0,5 | 1:00 | Báo chí thay vì Wikipedia vì có chuyển nhượng, sa thải, chỉ trích; 28.746 → 6.576 → 6.169 bài; song ngữ. |
+| 8–11 | 1. Mô hình nhận dạng thực thể | 0,5 | 1:50 | Qwen3-4B đề xuất người, CLB có kiểu; bộ kiểm tra underthesea, spaCy, từ điển (F1 0,832); gom tên, 98,2% có QID. |
+| 12–15 | 1. Mô hình nhận dạng quan hệ | 0,5 | 1:35 | Chưng cất Gemini → Qwen3-4B, F1 0,357 → 0,681; luật ngữ nghĩa; mỗi cạnh có câu bằng chứng. |
+| 16–19 | 1. Đánh giá chất lượng đồ thị | 0,5 | 1:45 | LLM chấm theo bài gốc; 55 lỗi, nhầm CLB nhiều nhất; bộ lọc Wikidata; 86,2% → 93,1%. |
+| 20–23 | 2. Thế giới nhỏ | 0,5 | 1:20 | Mạng từ báo gần như hai phía nên dựng mạng đồng đội; L = 2,43 gần ngẫu nhiên, C gấp 12 lần, σ = 10,49. |
+| 24–25 | 2. Xếp hạng PageRank | 0,5 | 0:50 | CLB: Big Six dẫn đầu; cầu thủ: Lukaku, Welbeck, Moses. |
+| 26–29 | 2. Cộng đồng và hạt nhân | 0,5 | 1:45 | Leiden 10 cụm, NMI 0,569; 43-core 665 người; hạt nhân Arsenal k = 38. |
+| 30–32 | 3. Mô hình nhỏ ≤ 9B | 1 | 1:05 | Qwen3-4B cho trích xuất (LoRA) và hỏi đáp (bản gốc); 14B tốt hơn chút nhưng vượt 9B. |
+| 33–35 | 3. Đồ thị tri thức và GraphRAG | 0,5 | 1:20 | Neo4j giữ nút, cạnh, bằng chứng; truy xuất cục bộ và tóm tắt cộng đồng, ví dụ C7 Arsenal. |
+| 36–44 | 3. Ứng dụng suy luận đa bước | 3 | 4:10 | Bước nhảy thay Text2Cypher (21/24 so với 12/24); kế hoạch Saka; V0–V5; 96, 97/100; giao diện, chân dung, đường có điều kiện, bộ nhớ. |
+| 45–47 | Ba phép đo, hạn chế, chuyển sang demo | | 1:05 | Ba con số không gộp; ba hạn chế; mở ứng dụng. |
+| 48 | Cảm ơn, để trong lúc hỏi đáp | | | |
 
-Gợi ý chia người theo phân công: Quân trình bày slide 4–13 (dữ liệu, trích xuất), Mi trình bày slide 14–43 (chất lượng, phân tích mạng, hỏi đáp); ai mở đầu và demo thì nhóm tự chọn.
+Mốc canh giờ: hết slide 19 khoảng 7:45; hết slide 29 khoảng 11:40; hết slide 44 khoảng 18:15. Nếu chậm, nói lướt slide 7, 21, 32 và 43–44.
 
-## 3. Demo 5 phút (slide 20)
+Gợi ý chia người theo phân công: Quân trình bày slide 5–15 (dữ liệu, nhận dạng thực thể và quan hệ) và 30–32 (mô hình 4B); Mi trình bày slide 16–29 (chất lượng, phân tích mạng) và 33–46 (GraphRAG, ứng dụng, kết luận); ai mở đầu thì nhóm tự chọn. Khi bị hỏi, mở slide phụ lục tương ứng.
+
+## 3. Demo 5 phút (sau slide 47)
 
 Hỏi đúng các câu dưới đây; chúng đã được chạy thử trên graph công bố.
 

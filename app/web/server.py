@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'src'))
-from player_graph.chatbot import pipeline, portrait, progress  # noqa: E402
+from player_graph.chatbot import pipeline, portrait, progress, paths  # noqa: E402
 from player_graph.chatbot.backend import KaggleClient  # noqa: E402
 from player_graph.chatbot.linking import link  # noqa: E402
 from player_graph.chatbot.query import Graph, fold  # noqa: E402
@@ -36,7 +36,10 @@ REL_VI = {'PLAYS_FOR': 'thi đấu cho', 'MANAGES': 'dẫn dắt', 'TEAMMATE_OF'
           'TRANSFERRED_TO': 'chuyển đến', 'LOANED_TO': 'cho mượn tới', 'CRITICIZES': 'chỉ trích',
           'CONFLICTS_WITH': 'mâu thuẫn với', 'APPOINTED_MANAGER_OF': 'được bổ nhiệm HLV',
           'DISMISSED_MANAGER': 'sa thải HLV', 'REPRESENTS': 'đại diện cho', 'EXTENDED_CONTRACT_WITH': 'gia hạn với',
-          'NEGOTIATES_TO_SIGN': 'đàm phán chiêu mộ', 'RESIGNED_FROM': 'từ chức khỏi', 'TRANSFER_FLOW': 'dòng chuyển nhượng'}
+          'NEGOTIATES_TO_SIGN': 'đàm phán chiêu mộ', 'RESIGNED_FROM': 'từ chức khỏi', 'TRANSFER_FLOW': 'dòng chuyển nhượng',
+          'HEAD_COACH_OF': 'HLV trưởng', 'SQUAD_MEMBER_OF': 'thuộc biên chế'}
+# Edges drawn from Wikidata career data (honours answers) are derived, like the teammate network.
+DERIVED_EDGES = {*portrait.DERIVED, 'HEAD_COACH_OF', 'SQUAD_MEMBER_OF'}
 CHECK_VI = {'V0': 'kế hoạch sai kiểu', 'V1': 'bỏ sót một thực thể trong câu hỏi',
             'V2': 'vai trò không khớp, có thể ngược chiều quan hệ', 'V3': 'câu hỏi nhắc một quan hệ mà kế hoạch không có',
             'V4': 'kế hoạch không trả về kết quả nào', 'V5': 'loại đáp án không khớp với câu hỏi'}
@@ -99,6 +102,25 @@ class State:
         with self.lock:
             self.client, self.model, self.model_checked = None, 'offline', time.time()
 
+    def check_model(self):
+        """Revalidate a cached connection without blocking the status request."""
+        with self.lock:
+            if self.discovering or self.client is None:
+                return
+            client = self.client
+            self.discovering, self.model = True, 'connecting'
+
+        def run():
+            healthy = client.healthy()
+            with self.lock:
+                # A concurrent request may already have invalidated this endpoint.
+                if self.client is client:
+                    self.client = client if healthy else None
+                    self.model = 'ready' if healthy else 'offline'
+                self.model_checked = time.time()
+                self.discovering = False
+        threading.Thread(target=run, daemon=True).start()
+
 
 STATE = State()
 
@@ -137,7 +159,7 @@ def graph_payload(graph, edges, focus=()):
         if key in seen or a == b:
             continue
         seen.add(key)
-        out.append({'from': a, 'to': b, 'rel': rel, 'label': REL_VI.get(rel, rel), 'derived': rel in portrait.DERIVED})
+        out.append({'from': a, 'to': b, 'rel': rel, 'label': REL_VI.get(rel, rel), 'derived': rel in DERIVED_EDGES})
     names = {n for e in out for n in (e['from'], e['to'])} | set(focus)
     kinds = portrait.node_kinds(graph, names) if names else {}
     nodes = [{'id': n, 'kind': kinds.get(n, 'Person'), 'focus': n in focus} for n in sorted(names)]
@@ -211,8 +233,11 @@ def warm_up():
 def status():
     with STATE.lock:
         stale = STATE.model == 'offline' and time.time() - STATE.model_checked > 45
+        check_ready = STATE.model == 'ready' and time.time() - STATE.model_checked > 30
     if stale:
         STATE.discover()
+    elif check_ready:
+        STATE.check_model()
     try:
         graph = {'ok': True, **graph_summary()}
     except Exception as error:
@@ -256,6 +281,35 @@ def constellation(size: int = 48, links: int = 3):
             node['rank'] = rank.get(node['id'])
         return {**payload, 'size': size, 'people': m['network'].number_of_nodes()}
     return cached(('constellation', size, links), build)
+
+
+class PathRequest(BaseModel):
+    start: str = Field(min_length=1, max_length=200)
+    end: str = Field(min_length=1, max_length=200)
+
+
+@app.get('/api/path/entities')
+def path_entities():
+    _, names = paths.entity_network(STATE.graph())
+    return sorted(set(names.values()))
+
+
+@app.post('/api/path')
+def find_shortest_path(body: PathRequest):
+    try:
+        g = STATE.graph()
+        result = paths.shortest(g, body.start, body.end)
+        for step in result['steps']:
+            step['label'] = REL_VI.get(step['rel'], step['rel'])
+        result['graph'] = graph_payload(g, result['edges'], focus=(result['start'], result['end']))
+        result['path_diagram'] = ({'kind': 'entity_path', 'endpoints': [result['start'], result['end']],
+                                   'paths': [{'nodes': [row['name'] for row in result['rows']], 'steps': result['steps']}]}
+                                  if result['found'] else None)
+        return result
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Neo4jError as error:
+        raise HTTPException(status_code=503, detail='Chưa kết nối được đồ thị. Bạn thử lại sau nhé.') from error
 
 
 @app.get('/api/overview')
@@ -449,6 +503,42 @@ def present(g, result):
     return out
 
 
+def path_diagram(result):
+    """Ordered, edge-verified paths for the answer diagram; never infer edges from prose."""
+    if not result.get('ok'):
+        return None
+    edges = result.get('edges') or []
+    def step(a, b):
+        for start, rel, end in edges:
+            if (start, end) == (a, b) or (rel == 'TEAMMATE_OF' and (start, end) == (b, a)):
+                return {'from': a, 'to': b, 'rel': rel, 'label': REL_VI.get(rel, rel),
+                        'derived': rel in portrait.DERIVED}
+        return None
+    candidates = []
+    kind = 'path'
+    if result.get('tool') in ('path_between', 'constrained_path'):
+        candidates = [[r['name'] for r in result.get('rows') or [] if r.get('name')]]
+    else:
+        chains = (result.get('plan') or {}).get('chains') or []
+        params = result.get('params') or {}
+        if len(chains) == 2 and all(c.get('hops') == ['teammates'] for c in chains):
+            a, b = (params.get(c.get('from')) for c in chains)
+            if a and b and a != b:
+                candidates = [[a, r['name'], b] for r in result.get('rows') or [] if r.get('name')]
+                kind = 'shared_teammates'
+    paths = []
+    for names in candidates:
+        if len(names) < 2 or len(names) != len(set(names)):
+            continue
+        steps = [step(a, b) for a, b in zip(names, names[1:])]
+        if all(steps):
+            paths.append({'nodes': names, 'steps': steps})
+    if not paths:
+        return None
+    return {'kind': kind, 'endpoints': [paths[0]['nodes'][0], paths[0]['nodes'][-1]],
+            'paths': paths[:8], 'available': len(paths), 'constraints': result.get('args') or {}}
+
+
 def shape(g, result):
     """The fields the page renders for one answered question (or one part of a compound question)."""
     params = result.get('params') or {}
@@ -463,6 +553,7 @@ def shape(g, result):
         'check_labels': {p[:2]: CHECK_VI.get(p[:2], p) for p in (result.get('checks') or []) + (fast.get('problems') or [])},
         'model_calls': len(attempts), 'thinking': any(a.get('thinking') for a in attempts),
         'graph': graph_payload(g, result.get('edges') or [], focus=tuple(params.values())),
+        'path_diagram': path_diagram(result),
         # Global questions (GraphRAG global search): the community summaries the answer cites as [C1], [C2], ...
         'communities': [{k: c.get(k) for k in ('id', 'title', 'size')} | {'nucleus': c['nucleus']['members'][:6],
                          'nucleus_size': c['nucleus']['size'], 'nucleus_k': c['nucleus']['k']}

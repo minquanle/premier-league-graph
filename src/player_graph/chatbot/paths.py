@@ -4,7 +4,91 @@ import networkx as nx
 
 from .query import fold
 from .linking import link
-from .analytics import _teammate_network
+from .analytics import _CACHE, _teammate_network
+
+
+def entity_network(graph):
+    """Football entities and their real relations, traversable in either direction."""
+    key = ('entity_paths', id(graph))
+    if key not in _CACHE:
+        nodes = graph.run('MATCH (n:FootballEntity) RETURN n.entity_id AS id, n.canonical_name AS name')
+        edges = graph.run('''MATCH (a:FootballEntity)-[r]->(b:FootballEntity)
+            RETURN a.entity_id AS a, b.entity_id AS b, type(r) AS rel''', timeout=60)
+        names = {n['id']: n['name'] for n in nodes}
+        network = nx.Graph()
+        network.add_nodes_from(names)
+        derived = {'TEAMMATE_OF', 'PLAYED_UNDER', 'TRANSFER_FLOW'}
+        for edge in edges:
+            a, b = edge['a'], edge['b']
+            if a == b or a not in names or b not in names:
+                continue
+            priority = (edge['rel'] in derived, edge['rel'], str(a), str(b))
+            if not network.has_edge(a, b) or priority < network[a][b]['priority']:
+                network.add_edge(a, b, relation=edge, priority=priority)
+        _CACHE[key] = network, names
+    return _CACHE[key]
+
+
+DERIVED_COST = {'TRANSFER_FLOW': 2, 'TEAMMATE_OF': 1, 'PLAYED_UNDER': 1}
+
+
+def _best_route(network, source, target, limit=5000):
+    """Among the routes with the fewest edges, the one with the most article-backed edges:
+    a club-to-club transfer flow is the hardest step to read, a Wikidata teammate/coach link comes next.
+    (Preferring well-connected intermediates was tried and pulled routes onto noisy hub edges.)"""
+    best, best_cost = None, None
+    for count, route in enumerate(nx.all_shortest_paths(network, source, target)):
+        cost = sum(DERIVED_COST.get(network[a][b]['relation']['rel'], 0) for a, b in zip(route, route[1:]))
+        if best is None or cost < best_cost:
+            best, best_cost = route, cost
+        if best_cost == 0 or count >= limit:
+            break
+    return best
+
+
+def shortest(graph, start, end):
+    """Fewest relation edges between football entities, preserving stored edge directions."""
+    network, names = entity_network(graph)
+    ids = {name: node for node, name in names.items()}
+    resolved = []
+    for text in (start, end):
+        text = text.strip()
+        if not text:
+            raise ValueError('Bạn hãy nhập đủ hai thực thể.')
+        if text not in ids:
+            linked = link(graph, text)
+            if len(linked) != 1 or next(iter(linked.values())) not in ids:
+                raise ValueError(f'Chưa tìm thấy “{text}” trong đồ thị. Bạn chọn một tên trong gợi ý nhé.')
+            text = next(iter(linked.values()))
+        resolved.append(text)
+    start, end = resolved
+    if start == end:
+        raise ValueError('Bạn hãy chọn hai thực thể khác nhau.')
+    try:
+        route = _best_route(network, ids[start], ids[end])
+    except nx.NetworkXNoPath:
+        route = []
+    route_names = [names[node] for node in route]
+    edges, steps = [], []
+    for a, b in zip(route, route[1:]):
+        edge = network[a][b]['relation']
+        subject, target = names[edge['a']], names[edge['b']]
+        edges.append((subject, edge['rel'], target))
+        steps.append({'from': subject, 'to': target, 'rel': edge['rel'],
+                      'reverse': edge['a'] != a, 'symmetric': edge['rel'] == 'TEAMMATE_OF'})
+    return {'ok': True, 'found': bool(route), 'start': start, 'end': end,
+            'hops': len(route) - 1 if route else None, 'tool': 'entity_shortest_path', 'steps': steps,
+            'rows': [{'name': name} for name in route_names],
+            'edges': edges}
+
+
+def connection_requested(question):
+    """Explicit route wording, including the common shorthand 'từ A đến B'."""
+    q = fold(question)
+    if re.search(r'qua nhung ai|di qua ai|phai qua ai|duong di|duong noi|noi voi nhau|noi voi .* qua|ket noi .* qua', q):
+        return True
+    return bool(re.match(r'^\s*tu\s+.+\s+den\s+.+', q)
+                and not re.search(r'chuyen|gia nhap|cho muon|thi dau|khoac ao|bao nhieu|cau thu nao', q))
 
 
 def requested(question):

@@ -31,3 +31,18 @@ def test_second_club_and_ambiguous_surname():
     assert link(FakeGraph(ROWS),'MU và Chelsea')=={'club':'Manchester United','other':'Chelsea'}
     rows=ROWS+[{'name':'Alex Rooney','aliases':['Rooney'],'labels':['Person']}]
     with pytest.raises(ValueError,match='Tên chưa rõ'):link(FakeGraph(rows),'Rooney có đồng đội nào?')
+
+
+NAMESAKES = [{'name': 'Cristiano Ronaldo', 'aliases': ['Ronaldo'], 'labels': ['FootballEntity', 'Person'], 'degree': 300},
+             {'name': 'Ronaldo', 'aliases': [], 'labels': ['FootballEntity', 'Person'], 'degree': 40}]
+
+
+def test_a_shared_name_is_asked_about_until_the_user_picks_one():
+    with pytest.raises(ValueError, match='Tên chưa rõ'):
+        link(FakeGraph(NAMESAKES), 'Ronaldo từng chơi cho CLB nào?')
+    # Choosing the less known "Ronaldo" (Nazário) must not bring the same question back.
+    assert link(FakeGraph(NAMESAKES), 'Ronaldo từng chơi cho CLB nào?', pins={'ronaldo': 'Ronaldo'}) == {'person': 'Ronaldo'}
+    assert link(FakeGraph(NAMESAKES), 'ronaldo từng chơi cho CLB nào?',
+                pins={'ronaldo': 'Cristiano Ronaldo'}) == {'person': 'Cristiano Ronaldo'}
+    # A pin only settles the mention it was made for.
+    assert link(FakeGraph(NAMESAKES), 'Cristiano Ronaldo từng chơi cho CLB nào?', pins={'ronaldo': 'Ronaldo'}) == {'person': 'Cristiano Ronaldo'}

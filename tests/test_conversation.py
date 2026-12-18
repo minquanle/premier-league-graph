@@ -31,7 +31,7 @@ class Writer:
 
 @pytest.fixture
 def setup_chat(tmp_path, monkeypatch):
-    def linker(graph, question):
+    def linker(graph, question, pins=None, **_):
         found = {}
         for name, kind in NAMES.items():
             if name in question:
@@ -40,7 +40,7 @@ def setup_chat(tmp_path, monkeypatch):
         return found
     monkeypatch.setattr(conversation, 'link', linker)
     monkeypatch.setattr(conversation.agent, 'param_types', lambda g,p: {k:NAMES[n] for k,n in p.items()})
-    def retrieve(client, graph, question, params=None):
+    def retrieve(client, graph, question, params=None, pins=None):
         p = params or linker(graph, question)
         rows = [{'name': 'Tottenham Hotspur'}] if p.get('person') == 'Harry Kane' else [{'name': 'Wayne Rooney'}, {'name': 'José Mourinho'}]
         return {'ok': True, 'route': 'planner', 'params': p, 'rows': rows, 'notes': [],
@@ -334,13 +334,21 @@ def test_evidence_followup_accepts_punctuation_without_new_retrieval(setup_chat,
     assert result['sources'][0]['url']==first['sources'][0]['url']
     assert setup_chat[3].call_count==1
 
-@pytest.mark.parametrize('question', ['Liverpool hiện tại có những cầu thủ nào?', 'HLV đang dẫn dắt Liverpool là ai?', 'Đội hình Liverpool hôm nay gồm những ai?'])
+@pytest.mark.parametrize('question', ['Liverpool hiện tại có những cầu thủ nào?', 'Đội hình Liverpool hôm nay gồm những ai?'])
 def test_current_squad_is_not_inferred_from_historical_graph(tmp_path, question):
     service=conversation.ConversationService(ConversationStore(tmp_path/'current.db'))
     graph=Mock(side_effect=AssertionError('Historical edges cannot establish current squad'))
     result=service.respond(question,graph=graph)
     assert result['route']=='clarification' and 'hiện tại' in result['answer']
     graph.assert_not_called()
+
+@pytest.mark.parametrize('question', ['HLV đang dẫn dắt Liverpool là ai?', 'HLV hiện tại của MU là ai?'])
+def test_current_coach_goes_to_the_dated_head_coach_lists(question):
+    # Not refused up front: the honours route answers it from head-coach lists that carry their fetch date.
+    from player_graph.chatbot import honours
+    assert honours.current_coach_question(question)
+    assert conversation._control(question, {'turns': []}, {}) is None
+
 
 @pytest.mark.parametrize('question', ['Nguồn ở đâu?', 'Cho tôi xem bằng chứng', 'Lấy ở đâu?', 'Có nguồn không?'])
 def test_evidence_paraphrases_reuse_previous_facts(setup_chat, question):
@@ -354,3 +362,41 @@ def test_unknown_favourite_reference_asks_before_retrieval(setup_chat):
     result=send(setup_chat,'Những ai từng thi đấu cho đội tôi thích?')
     assert result['route']=='clarification' and 'CLB yêu thích' in result['answer']
     setup_chat[3].assert_not_called()
+
+
+def test_choosing_a_namesake_answers_the_original_question(tmp_path, monkeypatch):
+    """Ronaldo nào? -> the button "Ronaldo" (Nazário) runs the first question for him, and the choice is kept."""
+    people = {'Cristiano Ronaldo': 'Person', 'Ronaldo': 'Person'}
+
+    def linker(graph, question, pins=None, **_):
+        if 'Cristiano Ronaldo' in question:
+            return {'person': 'Cristiano Ronaldo'}
+        if 'ronaldo' in question.lower():
+            if (pins or {}).get('ronaldo'):
+                return {'person': pins['ronaldo']}
+            raise ValueError('Tên chưa rõ: ronaldo (có thể là: Cristiano Ronaldo, Ronaldo)')
+        return {}
+    monkeypatch.setattr(conversation, 'link', linker)
+    monkeypatch.setattr(conversation.agent, 'param_types', lambda g, p: {k: people[n] for k, n in p.items()})
+    monkeypatch.setattr(conversation.portrait, 'relations', lambda g, n: [
+        {'relation': 'PLAYS_FOR', 'other': 'Real Madrid', 'other_is_club': True}])
+    seen = []
+
+    def retrieve(client, graph, question, params=None, pins=None):
+        p = linker(graph, question, pins=pins)
+        seen.append((question, p))
+        rows = [{'name': 'Real Madrid'}]
+        return {'ok': True, 'route': 'planner', 'params': p, 'rows': rows, 'notes': [], 'edges': [], 'answer': '',
+                'packets': [{'row_id': 'R1', 'data': rows[0], 'sources': [], 'provenance_kind': 'direct'}]}
+    monkeypatch.setattr(conversation.pipeline, 'ask', Mock(side_effect=retrieve))
+    service = conversation.ConversationService(ConversationStore(tmp_path / 'memory.sqlite3'))
+    first = service.respond('ronaldo đá cho câu lạc bộ nào', client=Writer(), graph=object())
+    assert first['route'] == 'clarification'
+    assert first['choices'] == ['Cristiano Ronaldo', 'Ronaldo']
+    assert 'Bạn muốn hỏi về ai' in first['answer'] and 'Real Madrid' in first['answer']
+    second = service.respond('Ronaldo', first['conversation_id'], client=Writer(), graph=object())
+    assert second['route'] != 'clarification'
+    assert seen[-1] == ('Ronaldo đá cho câu lạc bộ nào', {'person': 'Ronaldo'})
+    # Later in the same conversation "Ronaldo" still means the player chosen.
+    service.respond('Ronaldo từng chơi cho những CLB nào?', first['conversation_id'], client=Writer(), graph=object())
+    assert seen[-1][1] == {'person': 'Ronaldo'}

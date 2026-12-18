@@ -76,9 +76,9 @@ def load_examples():
 def messages(question, params, types, examples=None):
     msgs = [{'role': 'system', 'content': SYSTEM}]
     for e in examples if examples is not None else load_examples():
-        msgs += [{'role': 'user', 'content': json.dumps({'question': e['question'], 'params': e['param_types']}, ensure_ascii=False)},
+        msgs += [{'role': 'user', 'content': json.dumps({'question': e['question'], 'params': e['param_types'], 'names': e.get('params', {})}, ensure_ascii=False)},
                  {'role': 'assistant', 'content': json.dumps(e['plan'], ensure_ascii=False)}]
-    msgs.append({'role': 'user', 'content': json.dumps({'question': question, 'params': types}, ensure_ascii=False)})
+    msgs.append({'role': 'user', 'content': json.dumps({'question': question, 'params': types, 'names': params}, ensure_ascii=False)})
     return msgs
 
 
@@ -406,9 +406,26 @@ def generate_v3(client, graph, question, params, k=8, escalate=True, thinking_to
     if plan:
         plan, corrected = verify.fix_directions(plan, question, params)
         if corrected:
-            attempts[0]['corrected'] = 'criticism direction'
+            attempts[0]['corrected'] = 'relation direction'
     rows, problems = assess(plan) if plan else (None, [f'V0: {error}'] if error else [])
     fast = {'plan': plan, 'problems': problems, 'unsupported': unsupported}
+    # Missing an explicit anchor changes the question. A short repair often
+    # recovers the intersection without a long thinking generation.
+    if escalate and any(p.startswith('V1:') for p in problems):
+        repair = client.complete(msgs + [{'role': 'user', 'content':
+            'The plan ignored a named entity. Use one chain FROM EACH supplied parameter: '
+            + ', '.join(params) + '. All chains must reach the same answer entities and their results are intersected. '
+            'Preserve every relation in the question. The requested answer role is '
+            + str(verify.requested_role(question)) + '. coaches_of_player returns coaches; players_coached returns players. '
+            'Do not append a coach lookup to a branch whose answers must remain players. Return only the corrected JSON plan.'}],
+            schema=schema, temperature=0, seed=42)
+        attempts.append({**repair, 'repair': True})
+        candidate, _, _ = _try_plan(repair, types)
+        if candidate:
+            candidate, _ = verify.fix_directions(candidate, question, params)
+            candidate_rows, candidate_problems = assess(candidate)
+            if len(candidate_problems) < len(problems):
+                plan, rows, problems = candidate, candidate_rows, candidate_problems
     escalated = False
     if escalate and (problems or error):
         from .progress import report

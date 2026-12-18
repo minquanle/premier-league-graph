@@ -20,12 +20,14 @@ def capture(result, graph):
     if result.get('tool') == 'filter_by_count':
         return {'kind':'count_filter', 'args':deepcopy(result['args']), 'constraints':[],
                 'source_question':result.get('resolved_question') or result['question']}
-    if (result.get('plan') or {}).get('output') == 'list' and result.get('params'):
+    if (result.get('plan') or {}).get('output') in ('list', 'count') and result.get('params'):
         types = agent.param_types(graph, result['params'])
         kind = agent.check(result['plan'], types)
-        return {'kind':'hop_plan', 'plan':deepcopy(result['plan']), 'params':dict(result['params']),
+        replay = {**deepcopy(result['plan']), 'output': 'list'}
+        return {'kind':'hop_plan', 'plan':replay, 'params':dict(result['params']),
                 'types':types, 'entity_kind':kind, 'constraints':[],
-                'limit':20, 'count_only':False, 'source_question':result.get('resolved_question') or result['question']}
+                'limit':20, 'count_only':result['plan']['output'] == 'count', 'years':result.get('years'),
+                'source_question':result.get('resolved_question') or result['question']}
     return None
 
 
@@ -49,8 +51,14 @@ def _previous(memory, recent, graph):
 
 def followup(question, memory, recent, graph):
     q = fold(question)
+    # Vietnamese "do Mino Raiola đại diện" introduces the agent. Folding
+    # "do" and "đó" together must not turn it into a reference to a prior set.
+    reference_text = re.sub(r'\b(những (?:người|cầu thủ|hlv)) do\b', r'\1 bởi', question, flags=re.I)
+    reference_text = re.sub(
+        r'\b(nhung (?:nguoi|cau thu|hlv)) do(?=\s+(?!(?:tung|da|se|co|khong|chua)\b)'
+        r'(?:\w+\s+){1,3}dai dien\b)', r'\1 boi', reference_text, flags=re.I)
     # "Salah thuộc cộng đồng nào, ai là cốt lõi của nhóm đó?" names its own group: not a previous set.
-    explicit_ref = bool(re.search(SET_REFERENCE, q)) and not re.search(r'cong dong|thuoc nhom|nhom nao', q)
+    explicit_ref = bool(re.search(SET_REFERENCE, fold(reference_text))) and not re.search(r'cong dong|thuoc nhom|nhom nao', q)
     parallel = bool(re.match(r'^(?:vay |the )?con\b', q))
     if not explicit_ref and not parallel:
         return None
@@ -90,7 +98,8 @@ def followup(question, memory, recent, graph):
         additions.append(constraint)
     count_only = bool(re.search(r'bao nhieu|dem|so luong', q))
     all_results = bool(re.search(r'tat ca|toan bo', q))
-    if not additions and not count_only and not all_results:
+    list_results = bool(re.search(r'\bla ai\b|\b(?:liet ke|ke ten|cho xem danh sach)\b', q))
+    if not additions and not count_only and not all_results and not list_results:
         return _clarify(question, 'Bạn muốn lọc thêm điều kiện gì trong nhóm vừa hỏi?') if explicit_ref else None
     if parallel and additions:
         # "Còn Chelsea?" repeats the last filter; "trong số đó ... Chelsea" adds an intersection.
@@ -111,19 +120,26 @@ def followup(question, memory, recent, graph):
         resolved = selection['source_question'] + '; lọc thêm: ' + aggregation.describe_constraints(constraints).replace('**','')
     else:
         selection.update({'count_only':count_only, 'limit':100 if all_results else selection['limit']})
-        compiled, _ = agent.compile_plan(selection['plan'], selection['types'])
+        years = selection.get('years')
+        compiled, _ = agent.compile_plan(selection['plan'], selection['types'], years=years)
         base = re.sub(r'\bans\b', 'entity', compiled.rsplit(' RETURN ',1)[0])
         clauses, scope_params = aggregation.constraint_query(constraints, kind)
-        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        where = (' AND ' if ' WHERE ' in base else ' WHERE ') + ' AND '.join(clauses) if clauses else ''
         query = base + where + ''' WITH DISTINCT entity ORDER BY entity.canonical_name
             WITH collect({name:entity.canonical_name}) AS matches
             RETURN size(matches) AS total, matches[..$set_limit] AS rows'''
-        data = graph.run(query, {**selection['params'], **scope_params, 'set_limit':selection['limit']})[0]
+        data = graph.run(query, {**selection['params'], **scope_params,
+                                **(agent.year_params(years) if years else {}), 'set_limit':selection['limit']})[0]
         rows = [{'count':data['total']}] if count_only else data['rows']
         computed = {'rows':rows, 'total':data['total'], 'query':query}
         args, tool = {}, 'filter_previous_set'
-        answer = f'Trong nhóm vừa hỏi, có **{data["total"]}** kết quả đáp ứng điều kiện ' + aggregation.describe_constraints(constraints) + '.'
-        if not count_only: answer += '\n\n' + ', '.join(r['name'] for r in rows) + '.'
+        noun = 'CLB' if kind == 'Club' else 'người'
+        answer = f'Trong nhóm vừa hỏi, có **{data["total"]} {noun}**'
+        answer += (' đáp ứng điều kiện ' + aggregation.describe_constraints(constraints) if constraints else '') + '.'
+        if not count_only and rows:
+            if data['total'] > len(rows): answer += f' Mình đang hiển thị {len(rows)} kết quả.'
+            answer += '\n\n' + ', '.join('**' + r['name'] + '**' for r in rows) + '.'
+        if years: answer += '\n\nVẫn giữ điều kiện năm đăng báo của nhóm ban đầu; đây không phải năm sự việc diễn ra.'
         resolved = selection['source_question'] + '; lọc thêm: ' + aggregation.describe_constraints(constraints).replace('**','')
     return {**computed, 'ok':True, 'route':'analytics', 'tool':tool, 'args':args,
             'params':params, 'selection':selection, 'resolved_question':resolved,

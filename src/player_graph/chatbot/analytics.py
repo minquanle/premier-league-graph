@@ -26,6 +26,10 @@ def _ranked(nodes, degree, names, top=10):
 
 
 def tools(graph, name, args):
+    if name == 'network_communities':
+        from .communities import facts
+        return [{'name': s['id'], 'count': s['size'], 'main_clubs': s['main_clubs'],
+                 'central_people': s['central_people'], 'nucleus': s['nucleus']} for s in facts(graph)]
     if name == 'filter_by_count':
         return aggregation.execute(graph, args)['rows']
     if name == 'count_players':
@@ -73,13 +77,14 @@ def tools(graph, name, args):
 
 
 ALLOWED = {'count_players': {'club'}, 'top_clubs': set(), 'pagerank_teammates': set(), 'network_core': set(),
-           'community_nucleus': {'person'}, 'path_between': {'person', 'other'},
+           'community_nucleus': {'person'}, 'network_communities': set(), 'path_between': {'person', 'other'},
            'filter_by_count': aggregation.FIELDS}
-WHOLE_GRAPH = {'top_clubs', 'pagerank_teammates', 'network_core', 'filter_by_count'}
+WHOLE_GRAPH = {'top_clubs', 'pagerank_teammates', 'network_core', 'network_communities', 'filter_by_count'}
 
 
 def choose_tool(client, question, params):
     import json
+    from .verify import expected_answer
     parsed = aggregation.parse(question) if not params else None
     if parsed:
         return 'filter_by_count', parsed, {'content': '', 'parsed': True}
@@ -89,10 +94,12 @@ top_clubs(): top 10 clubs by count distinct PLAYS_FOR people.
 pagerank_teammates(): top 10 PageRank nodes of the undirected full TEAMMATE_OF graph, damping 0.85.
 network_core(): the nucleus (largest k-core) of the whole teammate network.
 community_nucleus(person): the community this person belongs to and that community's nucleus (inner k-core).
+network_communities(): Leiden communities of the largest connected component of the teammate network.
 path_between(person, other): shortest chain of teammates linking two people.
 filter_by_count(metric, min_count, max_count, limit, count_only): filter or rank ALL entities by their number
 of DISTINCT linked entities. metric must be clubs_played_for (players -> clubs), clubs_managed (coaches -> clubs),
-players_at_club (clubs <- players), players_coached (coaches <- PLAYED_UNDER players), or teammates.
+players_at_club (clubs <- players), coaches_at_club (clubs <- MANAGES coaches),
+coaches_of_player (players -> PLAYED_UNDER coaches), players_coached (coaches <- PLAYED_UNDER players), or teammates.
 min_count: inclusive integer >=0, max_count: inclusive integer or null, limit: 1..100 (default 20), count_only: boolean.
 This tool NEEDS NO named person/club. "4 CLB trở lên" means min_count=4, NOT limit=4.
 "trên 4" means min_count=5, "đúng 4" means min_count=max_count=4. Count only when asking how many entities.
@@ -116,11 +123,19 @@ Only use supplied canonical parameters. No code, no other tools. If unsupported 
         raise ValueError('Unsupported tool or arguments')
     if name in WHOLE_GRAPH and params:
         raise ValueError('This tool supports the whole graph only, not an entity-scoped analysis')
+    want = expected_answer(question)
     if name == 'filter_by_count':
         args = aggregation.validate(args)
         if not aggregation.fits(question):
             raise ValueError('The count filter does not match what the question asks')
+        kind = 'Club' if aggregation.METRICS[args['metric']][0] == 'Club' else 'Person'
+        if ((want == 'count' and not args['count_only'])
+                or (want in ('Club', 'Person') and (args['count_only'] or kind != want))):
+            raise ValueError('The count filter returns a different answer type than requested')
         return name, args, r
+    kind = 'count' if name == 'count_players' else 'Club' if name == 'top_clubs' else 'Person'
+    if want is not None and name != 'network_communities' and kind != want:
+        raise ValueError('The analytics tool returns a different answer type than requested')
     if any(value not in params.values() for value in args.values()):
         raise ValueError('Tool argument not supplied by entity linker')
     return name, args, r

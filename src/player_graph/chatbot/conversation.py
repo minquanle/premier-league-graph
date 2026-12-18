@@ -7,7 +7,7 @@ from copy import deepcopy
 import json
 import re
 
-from . import agent, narrative, pipeline, portrait, preferences, selections
+from . import agent, honours, narrative, pipeline, portrait, preferences, selections, verify
 from .linking import link
 from .memory import ConversationStore
 from .progress import report
@@ -70,7 +70,10 @@ def _control(question, conversation, memory):
     q = fold(question).strip(' .!?')
     turns = conversation['turns']
     name = memory.get('user_name', '')
-    if re.search(r'\b(?:hien tai|hien nay|hom nay|moi nhat|dang thi dau|dang dan dat)\b', q) and re.search(r'cau thu|doi hinh|hlv|huan luyen|choi|thi dau|dan dat|ty so|lich dau|phong do|chuyen nhuong', q):
+    if (re.search(r'\b(?:hien tai|hien nay|hom nay|moi nhat|dang thi dau|dang dan dat)\b', q)
+            and re.search(r'cau thu|doi hinh|hlv|huan luyen|choi|thi dau|dan dat|ty so|lich dau|phong do|chuyen nhuong', q)
+            and not honours.current_coach_question(question)  # dated head-coach lists answer this one
+            and not honours.requested(question)):
         return _basic('Mình chưa có nguồn cập nhật trực tiếp để xác nhận thông tin hiện tại. Kho dữ liệu này lưu các quan hệ lịch sử, nên không thể dùng danh sách cầu thủ hoặc HLV từng thuộc CLB làm đội hình hôm nay. Bạn có muốn tra cứu những người từng thi đấu hoặc dẫn dắt đội đó không?', route='clarification')
     if re.fullmatch(r'(?:(?:ban )?(?:co )?(?:nho|biet) )?(?:ten (?:toi|minh|to|em)|(?:toi|minh|to|em) ten)(?: (?:la )?gi(?: vay)?)?(?: khong)?', q):
         return _basic(f'Bạn đã giới thiệu tên là **{name}**.' if name else 'Bạn chưa cho mình biết tên. Mình nên gọi bạn là gì?')
@@ -137,10 +140,29 @@ def _clarify(text, question, phrase='', candidates=()):
                   pending={'question': question, 'phrase': phrase, 'candidates': list(candidates)})
 
 
+def _link(graph, question, memory):
+    """Link with the choices the user made earlier in this conversation ("Ronaldo" -> the one they picked)."""
+    return link(graph, question, pins=memory['pins']) if memory.get('pins') else link(graph, question)
+
+
+def _which_one(graph, phrase, names):
+    """"Ronaldo nào?" in plain words, each option told apart by the clubs the news ties it to."""
+    lines = []
+    for name in names:
+        try:
+            clubs = list(dict.fromkeys(r['other'] for r in portrait.relations(graph, name)
+                                       if r['other_is_club'] and r['relation'] == 'PLAYS_FOR'))[:3]
+        except Exception:
+            clubs = []
+        lines.append(f'- **{name}**' + (' (từng chơi cho ' + ', '.join(clubs) + ')' if clubs else ''))
+    return (f'Có {len(names)} người được gọi là “{phrase}” trong dữ liệu. Bạn muốn hỏi về ai?\n\n'
+            + '\n'.join(lines) + '\n\nBạn bấm vào một tên bên dưới hoặc gõ số thứ tự nhé.')
+
+
 def _resolve(question, memory, recent, graph, client):
     """Return a standalone query or a clarification. Never silently guess one result from a list."""
     from . import paths
-    if paths.requested(question):
+    if paths.requested(question) or paths.connection_requested(question):
         return question, None
     comparison_question = memory.get('pending_comparison')
     if comparison_question:
@@ -165,6 +187,11 @@ def _resolve(question, memory, recent, graph, client):
             selected = choices[int(m.group(1))-1]
         if selected:
             phrase = pending.get('phrase')
+            # Remember the choice for this conversation, so "Ronaldo" (Nazário) is not asked about again.
+            pins = memory.setdefault('pins', {})
+            pins[fold(selected)] = selected
+            if phrase:
+                pins[fold(phrase)] = selected
             return (re.sub(re.escape(phrase), lambda _: selected, pending['question'], flags=re.I)
                     if phrase else pending['question'] + ' ' + selected), None
     last = memory.get('last_result') or {}
@@ -182,7 +209,9 @@ def _resolve(question, memory, recent, graph, client):
         kind = 'Club' if fold(pronoun.group()).startswith(('clb', 'doi')) else 'Person'
         # An explicit subject in this same message takes precedence over the previous topic.
         try:
-            current = link(graph, q)
+            # Only a preceding subject can introduce this pronoun in the same
+            # sentence. In "anh ấy ... với Salah?", Salah is the other endpoint.
+            current = link(graph, q[:pronoun.start()])
             current_types = agent.param_types(graph, current) if current else {}
         except ValueError:
             current, current_types = {}, {}
@@ -193,22 +222,27 @@ def _resolve(question, memory, recent, graph, client):
             return q, _clarify('Bạn đang nhắc đến ai?' if kind == 'Person' else 'Bạn đang nói đến CLB nào?', question, pronoun.group(), candidates)
         q = re.sub(re.escape(pronoun.group()), lambda _: focus[0], q, flags=re.I)
     try:
-        explicit = link(graph, q)
+        explicit = _link(graph, q, memory)
     except ValueError as e:
         options = re.search(r'\(có thể là:\s*(.*?)\)', str(e))
         phrase = re.search(r'Tên chưa rõ:\s*(.*?)\s*\(', str(e))
-        return q, _clarify(str(e), question, phrase.group(1) if phrase else '',
-                           options.group(1).split(', ') if options else [])
+        names = options.group(1).split(', ') if options else []
+        return q, _clarify(_which_one(graph, phrase.group(1) if phrase else '', names) if names else str(e),
+                           question, phrase.group(1) if phrase else '', names)
     previous = memory.get('last_query') or ''
     # Same question, new entity: preserve the relation instead of doing an unrelated search.
-    elliptical = bool(re.match(r'^(con|the con|vay con)\b', fold(q)) and re.search(r'(thi sao|the nao)?[?.!]*$', fold(q)))
+    elliptical = re.fullmatch(r'(?:con|the con|vay con) (.+?)(?: thi sao| the nao)?[?.!]*', fold(q))
     if elliptical and previous and len(explicit) == 1:
         new_name = next(iter(explicit.values()))
         focus = memory.get('focus') or []
-        if len(focus) == 1 and fold(focus[0]['name']) in fold(previous):
-            remainder = fold(q).replace(fold(new_name), '')
-            if not any(cue in remainder for cue in ('hlv', 'cau thu', 'clb', 'dong doi', 'chuyen', 'chi trich', 'huan luyen')):
-                return re.sub(re.escape(focus[0]['name']), lambda _: new_name, previous, flags=re.I), None
+        if len(focus) == 1 and not RELATION_WORDS.search(elliptical[1]) and not re.search(
+                r'bao nhieu|\b(?:ai|nao|khong|chua|nam|tuoi|cao|thap|hon)\b', elliptical[1]):
+            old_mention = last.get('focus_mention') or focus[0]['name']
+            if agent.param_types(graph, explicit).get(next(iter(explicit))) == focus[0]['kind']:
+                substituted, times = re.subn(r'(?<!\w)' + re.escape(old_mention) + r'(?!\w)',
+                                             lambda _: new_name, previous, flags=re.I)
+                if times == 1:
+                    return substituted, None
     dependent = bool(re.search(r'\b(con|ho|nhung nguoi do|nhom do|tuong tu|bao nhieu nguoi|bao nhieu clb)\b', fold(q)))
     if q != question or not dependent:
         return q, None
@@ -220,7 +254,7 @@ def _resolve(question, memory, recent, graph, client):
     if client is not None:
         try:
             data = {'followup': question, 'previous_question': previous, 'allowed_names': allowed,
-                    'recent': [{'question': t['question'], 'answer': t['result'].get('answer', '')[:450]} for t in recent[-4:]]}
+                    'recent_questions': [t['question'] for t in recent[-4:]]}
             response = client.complete([{'role': 'system', 'content': RESOLVE_SYSTEM},
                                         {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}],
                                        schema=RESOLVE_SCHEMA, temperature=0, max_tokens=450)
@@ -228,10 +262,18 @@ def _resolve(question, memory, recent, graph, client):
             if obj.get('clarification'):
                 return q, _clarify(obj['clarification'][:300], question, candidates=allowed[:8])
             rewritten = obj['question'].strip()
-            resolved = link(graph, rewritten)
+            resolved = _link(graph, rewritten, memory)
             if (not rewritten or len(rewritten)>1600 or not set(resolved.values()) <= set(allowed)
                     or not set(explicit.values()) <= set(resolved.values())):
                 raise ValueError('Unverified entity introduced by context resolver')
+            want = verify.expected_answer(question)
+            if want is not None and verify.expected_answer(rewritten) != want:
+                raise ValueError('The context resolver changed the requested answer type')
+            for cue in verify.CUES.values():
+                if re.search(fold(cue), fold(question)) and not re.search(fold(cue), fold(rewritten)):
+                    raise ValueError('The context resolver dropped an explicit relation')
+            if not set(re.findall(r'\d+', question)) <= set(re.findall(r'\d+', rewritten)):
+                raise ValueError('The context resolver dropped a numeric condition')
             return rewritten, None
         except (ValueError, KeyError, TypeError, OSError):
             pass
@@ -317,14 +359,15 @@ class ConversationService:
                                 resolved = scoped['resolved_question']
                             else:
                                 from . import paths
-                                linked = {} if paths.requested(resolved) else params if params is not None and resolved == question else link(g, resolved)
+                                linked = {} if paths.requested(resolved) else params if params is not None and resolved == question else _link(g, resolved, memory)
                                 if (len(linked) == 1 and re.search(r'(la ai|gioi thieu|thong tin ve|chan dung|biet them ve)', fold(resolved))
                                         and not RELATION_WORDS.search(fold(resolved))):
                                     result = _profile(g, linked)
                                 else:
                                     # Let the existing pipeline split multi-part questions before linking each part.
                                     result = pipeline.ask(client if client is not None else OFFLINE, g, resolved,
-                                                          params=params if params is not None and resolved == question else None)
+                                                          params=params if params is not None and resolved == question else None,
+                                                          **({'pins': memory['pins']} if memory.get('pins') else {}))
                             result['resolved_question'] = resolved
                             if result.get('ok') and result.get('route') != 'clarification':
                                 selection = selections.capture(result, g)
@@ -332,10 +375,13 @@ class ConversationService:
                                     result['selection'] = selection
                                 if result.get('parts'):
                                     for _, part in result['parts']:
-                                        if part.get('ok'):
+                                        if part.get('ok') and part.get('route') != 'honours':
                                             part.update(narrative.compose(client, part['question'], part, memory, recent))
                                     result['answer'] = '\n\n'.join(p.get('answer') or p.get('message', '') for _, p in result['parts'])
                                     result['answer_mode'] = 'grounded_narrative'
+                                elif result.get('route') == 'honours':
+                                    # Computed statistics are written by code; rephrasing could change a number.
+                                    result['answer_mode'] = 'grounded_analytics'
                                 elif result.get('route') not in ('global', 'compare', 'why', 'confirm'):
                                     result.update(narrative.compose(client, question, result, memory, recent))
                                 else:

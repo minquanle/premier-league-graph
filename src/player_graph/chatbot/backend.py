@@ -28,6 +28,14 @@ class KaggleClient:
     def __init__(self, base_url, key, model='qwen3-4b'):
         self.base_url, self.key, self.model = base_url.rstrip('/'), key, model
 
+    def healthy(self):
+        """Check the cached endpoint; a successful discovery is not a permanent liveness guarantee."""
+        try:
+            data = fetch(self.base_url + '/v1/models', self.key, timeout=8)
+            return any(m.get('id') == self.model for m in data.get('data', []))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     @classmethod
     def discover(cls, wait_minutes=2):
         cfg = load_config()

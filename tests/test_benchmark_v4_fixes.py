@@ -91,7 +91,7 @@ def test_confirmation_answers_no_without_the_edge(monkeypatch):
     graph = Mock(run=Mock(return_value=[{'count': 0}]))
     r = pipeline.confirm(graph, 'Xác nhận giúp tôi là Steven Gerrard từng chơi cho Manchester United nhé',
                          {'person': 'Steven Gerrard', 'club': 'Manchester United'}, {})
-    assert r['route'] == 'confirm' and r['answer'].startswith('Không.') and not r['confirmed']
+    assert r['route'] == 'confirm' and 'chưa tìm thấy bằng chứng' in r['answer'] and r['confirmed'] is None
     assert ':PLAYS_FOR' in graph.run.call_args.args[0]
 
 

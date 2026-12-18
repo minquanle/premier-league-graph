@@ -143,7 +143,7 @@ class TypeGraph:
     ('Thời tiết Hà Nội hôm nay thế nào?', {}, 'nằm ngoài phạm vi'),
     ('Cristiano Ronaldo sinh năm bao nhiêu và chơi ở vị trí nào?', {'person': 'Cristiano Ronaldo'}, 'tiểu sử'),
     ('Harry Kane ghi bao nhiêu bàn?', {'person': 'Harry Kane'}, 'thống kê'),
-    ('Chelsea vô địch Premier League mấy lần?', {'club': 'Chelsea'}, 'kết quả trận đấu'),
+    ('Kết quả trận Chelsea gặp Arsenal thế nào?', {'club': 'Chelsea'}, 'kết quả trận đấu'),
     ('Chelsea mua Enzo Fernández bao nhiêu tiền?', {'club': 'Chelsea'}, 'số tiền'),
 ])
 def test_questions_outside_the_graph_get_an_immediate_answer_with_suggestions(text, params, needle):

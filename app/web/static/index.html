@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=20261211-path-search">
 </head>
 <body>
   <header class="top">
@@ -19,6 +19,7 @@
     </a>
     <nav class="tabs" aria-label="Trang">
       <a href="#hoi-dap" data-view="ask">Hỏi đáp</a>
+      <a href="#tim-duong" data-view="paths">Tìm đường</a>
       <a href="#toan-canh" data-view="overview">Toàn cảnh</a>
     </nav>
     <button class="search-trigger" id="searchOpen" type="button">
@@ -64,7 +65,7 @@
       </div>
       <div class="dock">
         <div class="notice" id="modelNotice" hidden>
-          <p><strong>Mô hình đang ngoại tuyến.</strong> Bạn vẫn có thể xem lại cuộc trò chuyện, hỏi về cách sử dụng và những điều mình đã ghi nhớ. Câu hỏi mới về dữ liệu bóng đá cần phiên Qwen3-4B sẵn sàng.</p>
+            <p><strong>Chưa kết nối Qwen3-4B.</strong> Bạn vẫn có thể tra CLB, HLV, đồng đội và tìm đường trên đồ thị khi Neo4j sẵn sàng.</p>
           <button type="button" class="link-button" id="retryModel">Thử kết nối lại</button>
         </div>
         <form class="composer" id="composer" autocomplete="off">
@@ -91,6 +92,22 @@
     <button type="button" class="canvas-fab" id="canvasOpen">Đồ thị</button>
   </main>
 
+  <main class="view path-search" id="view-paths" hidden>
+    <div class="path-search-inner">
+      <h1>Tìm đường đi ngắn nhất</h1>
+      <p class="lede">Kết nối cầu thủ, HLV, người đại diện và CLB qua các quan hệ trong đồ thị.</p>
+      <form id="pathForm" class="path-form">
+        <label>Thực thể bắt đầu<input id="pathStart" list="pathPlayers" placeholder="Ví dụ: Mohamed Salah" maxlength="200" required autocomplete="off"></label>
+        <button id="pathSwap" type="button" aria-label="Đổi hai thực thể" title="Đổi hai thực thể">⇄</button>
+        <label>Thực thể kết thúc<input id="pathEnd" list="pathPlayers" placeholder="Ví dụ: Manchester United" maxlength="200" required autocomplete="off"></label>
+        <datalist id="pathPlayers"></datalist>
+        <button id="pathSubmit" class="path-submit" type="submit">Tìm đường đi</button>
+      </form>
+      <p id="pathStatus" class="path-status" role="status" aria-live="polite">Đang tải danh sách thực thể…</p>
+      <section id="pathResult" aria-label="Kết quả tìm đường" hidden></section>
+    </div>
+  </main>
+
   <main class="view overview" id="view-overview" hidden>
     <div class="overview-inner" id="overview"></div>
   </main>
@@ -109,6 +126,6 @@
   <div class="tip" id="tip" role="tooltip" hidden></div>
 
   <script src="/vendor/vis/vis-network.min.js"></script>
-  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/app.js?v=20261211-path-search"></script>
 </body>
 </html>

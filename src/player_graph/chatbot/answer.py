@@ -1,6 +1,26 @@
 """Bind every citation to a result before the model formats the answer."""
 import json
+from functools import lru_cache
+from ..derived import SPELLS
 from .query import DIRECT
+
+
+@lru_cache(maxsize=1)
+def _career_snapshot():
+    try:
+        return json.loads(SPELLS.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def career_match(relation, person_qid, club_qid):
+    role = {'PLAYS_FOR': 'player', 'MANAGES': 'coach'}.get(relation)
+    if not role or not person_qid or not club_qid:
+        return None
+    career = _career_snapshot().get(person_qid)
+    if not career:
+        return None
+    return any(spell[0] == club_qid for spell in career.get(role, []))
 
 
 def evidence_packets(graph, rows, provenance, params):
@@ -17,10 +37,14 @@ def evidence_packets(graph, rows, provenance, params):
             sname, oname = (anchor, row['name']) if side == 'subject' else (row['name'], anchor)
             matches = graph.run(f'''MATCH (s:FootballEntity)-[r:{relation}]->(o:FootballEntity)
                 WHERE s.canonical_name=$sname AND o.canonical_name=$oname
-                WITH r UNWIND r.assertion_ids AS aid
+                WITH s,o,r UNWIND r.assertion_ids AS aid
                 MATCH (x:ExtractionAssertion {{assertion_id:aid}})-[:EVIDENCED_BY]->(a:SourceArticle)
                 RETURN x.assertion_id AS assertion_id, x.evidence_text AS quote, a.canonical_url AS url,
-                       x.assertion_status AS status ORDER BY assertion_id LIMIT 2''', {'sname': sname, 'oname': oname})
+                       x.assertion_status AS status, s.qid AS subject_qid, o.qid AS object_qid
+                ORDER BY assertion_id LIMIT 2''', {'sname': sname, 'oname': oname})
+            if relation in ('PLAYS_FOR', 'MANAGES'):
+                first = matches[0] if matches else {}
+                packet['career_match'] = career_match(relation, first.get('subject_qid'), first.get('object_qid'))
             packet['sources'] = [{'source_id': f'E{i+1}_{j+1}', **m} for j, m in enumerate(matches)]
         elif kind == 'derived' and row.get('name') and params.get('person'):
             # Generic two-hop witness retrieval; absent witness stays absent, never fabricated.

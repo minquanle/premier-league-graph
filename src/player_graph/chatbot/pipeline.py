@@ -7,10 +7,10 @@ the answer rows bound to their news evidence, and the edges to draw.
 import re
 import unicodedata
 
-from . import agent, aggregation, communities, portrait, comparison, paths
+from . import agent, aggregation, communities, portrait, comparison, paths, lookups, honours
 from .progress import report
 from .analytics import choose_tool, tools
-from .answer import evidence_packets, render
+from .answer import career_match, evidence_packets, render
 from .linking import link
 from .narrative import PRESENT_NOTE
 from .query import fold
@@ -196,11 +196,11 @@ def compare(graph, question, params, years, out):
 NOT_STORED = [
     (r'sinh nam|nam sinh|bao nhieu tuoi|\btuoi\b|quoc tich|nguoi nuoc nao|vi tri thi dau|choi o vi tri|chieu cao|can nang',
      'tiểu sử như năm sinh, tuổi, quốc tịch hay vị trí thi đấu'),
-    (r'bao nhieu ban|ban thang|ghi ban|kien tao|so tran|ra san|the do|the vang|thong ke|phong do',
+    (r'bao nhieu ban\b|ban thang|ghi ban|kien tao|so tran|ra san|the do|the vang|phong do',
      'thống kê thi đấu như bàn thắng, kiến tạo hay số trận'),
     (r'vo dich|ty so|ket qua tran|bang xep hang|xep thu|danh hieu|\bcup\b',
      'kết quả trận đấu, danh hiệu hay bảng xếp hạng'),
-    (r'bao nhieu tien|phi chuyen nhuong|gia tri chuyen nhuong|muc luong|\bluong\b|trieu euro|trieu bang|trieu usd',
+    (r'bao nhieu tien|phi chuyen nhuong|gia tri chuyen nhuong|muc luong|(?<!so )\bluong\b|trieu euro|trieu bang|trieu usd',
      'số tiền chuyển nhượng hay tiền lương'),
 ]
 FOOTBALL = re.compile(r'\b(bong da|cau thu|hlv|huan luyen|clb|cau lac bo|doi bong|doi hinh|chuyen nhuong|dong doi|premier|'
@@ -239,12 +239,12 @@ def out_of_scope(graph, question, params, out):
         return {**out, 'ok': False, 'stage': 'out_of_scope',
                 'message': 'Câu hỏi này nằm ngoài phạm vi của mình. ' + SCOPE + ' Bạn có thể thử một trong các câu dưới đây.',
                 'followups': suggestions(graph, params)}
-    if any(cue in q for cue in ANALYTICS_CUES) or communities.is_global(question, params):
-        return None
     missing = next((label for pattern, label in NOT_STORED if re.search(pattern, q)), None)
     if missing:
         message = (f'Kho dữ liệu không lưu {missing}; mình chỉ có các quan hệ được báo chí ghi nhận '
                    '(thi đấu cho, dẫn dắt, chuyển nhượng, chỉ trích…) và các quan hệ suy ra từ Wikidata.')
+    elif any(cue in q for cue in ANALYTICS_CUES) or communities.is_global(question, params):
+        return None
     elif not params and not FOOTBALL.search(q):
         message = 'Câu hỏi này nằm ngoài phạm vi của mình. ' + SCOPE
     else:
@@ -277,7 +277,49 @@ CONFIRM_RELATIONS = [(r'choi cho|thi dau cho|khoac ao|choi o|thi dau o', 'PLAYS_
 def confirm(graph, question, params, out):
     """"Xác nhận giúp tôi là X từng chơi cho Y": a direct yes or no from one person-club edge, or None."""
     q = fold(question)
-    if not CONFIRM.search(q) or len(params) != 2:
+    # Asking whether A and B are teammates is not asking for their shared neighbours.
+    teammate_cue = re.search(r'\bdong doi\b|\b(?:choi|da|thi dau) (?:cung|chung) (?:(?:mot )?doi|nhau)\b|\bcung thi dau\b', q)
+    common_cue = re.search(r'\bdong doi chung\b|\bchung (?:nhung |cac )?dong doi\b|\b(?:ai|nguoi nao)\b', q)
+    boolean_cue = CONFIRM.search(q) or re.search(r'\b(?:khong|chua|ko)\b', q)
+    if teammate_cue and boolean_cue and not common_cue:
+        if len(params) != 2:
+            return {**out, 'ok': False, 'stage': 'confirmation', 'message':
+                    'Mình cần nhận diện đủ hai cầu thủ để kiểm tra họ có là đồng đội không. '
+                    'Bạn viết rõ hai tên nhé; mình sẽ không thay câu hỏi này bằng danh sách đồng đội của một người.'}
+        types = agent.param_types(graph, params)
+        if all(types.get(k) == 'Person' for k in params):
+            if year_filter(question):
+                return {**out, 'ok': False, 'stage': 'unsupported', 'message':
+                        'Cạnh đồng đội suy diễn hiện chưa đủ dữ kiện để xác nhận quan hệ vào năm bạn hỏi. '
+                        'Mình không thể dùng ngày đăng báo để thay cho thời gian thi đấu cùng nhau.'}
+            a, b = params.values()
+            rows = graph.run('''MATCH (a:Person {canonical_name:$person})-[r:TEAMMATE_OF]-(b:Person {canonical_name:$other})
+                RETURN r.clubs AS clubs, r.years_together AS years_together''', {'person': a, 'other': b})
+            found = bool(rows)
+            if found:
+                ids = sorted({club for r in rows for club in (r.get('clubs') or [])})
+                clubs = graph.run('''MATCH (c:Club) WHERE c.entity_id IN $ids OR c.qid IN $ids
+                    RETURN DISTINCT c.canonical_name AS name ORDER BY name LIMIT 20''', {'ids': ids}) if ids else []
+                at = ' tại ' + ', '.join(f'**{r["name"]}**' for r in clubs) if clubs else ''
+                answer = ('Mình chưa thể xác nhận chắc chắn hai người là đồng đội ở đội một. '
+                          f'Đồ thị có ghi nhận một liên kết đồng đội trực tiếp giữa **{a}** và **{b}**{at}. '
+                          'Tuy nhiên, đây là cạnh suy ra từ khoảng thời gian thuộc cùng CLB trên Wikidata, '
+                          'chưa phải bằng chứng hai người cùng thi đấu ở đội một. Dữ liệu có thể lẫn giai đoạn '
+                          'đội trẻ, hợp đồng hoặc cho mượn.')
+            else:
+                answer = (f'Mình chưa tìm thấy liên kết đồng đội trực tiếp giữa **{a}** và **{b}** trong đồ thị. '
+                          'Điều này không đủ để kết luận họ chưa từng là đồng đội, vì dữ liệu có thể chưa đầy đủ.')
+            return {**out, 'ok': True, 'route': 'confirm', 'rows': [], 'answer': answer,
+                    'confirmed': None, 'graph_recorded': found,
+                    'verification_status': 'inferred_unverified' if found else 'not_found',
+                    'edges': [(a, 'TEAMMATE_OF', b)] if found else [], 'answer_mode': 'grounded_confirmation'}
+        return {**out, 'ok': False, 'stage': 'confirmation', 'message':
+                'Quan hệ đồng đội cần hai cầu thủ. Bạn hãy nêu rõ tên hai người muốn kiểm tra.'}
+    if len(params) != 2:
+        return None
+    plain_yes_no = re.search(r'\b(?:khong|chua|ko)\s*[?.!]*$', q) and not re.search(
+        r'\b(?:ai|nao|bao nhieu|nhung|cac|dong doi|hoc tro)\b', q)
+    if not CONFIRM.search(q) and not plain_yes_no:
         return None
     types = agent.param_types(graph, params)
     person = next((v for k, v in params.items() if types.get(k) == 'Person'), None)
@@ -285,13 +327,22 @@ def confirm(graph, question, params, out):
     relation = next(((rel, vi) for cue, rel, vi in CONFIRM_RELATIONS if re.search(cue, q)), None)
     if not (person and club and relation):
         return None
+    if year_filter(question):
+        return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'event_year',
+                'message': 'Mình có ngày đăng bài báo nhưng chưa đủ dữ liệu để xác nhận quan hệ này vào đúng năm bạn hỏi.'}
     rel, vi = relation
     rows = graph.run(f'''MATCH (p:Person {{canonical_name: $person}})-[r:{rel}]-(c:Club {{canonical_name: $club}})
-        RETURN count(r) AS count''', {'person': person, 'club': club})
+        RETURN count(r) AS count, head(collect(p.qid)) AS person_qid, head(collect(c.qid)) AS club_qid''', {'person': person, 'club': club})
     found = bool(rows and rows[0]['count'])
-    answer = (f'Có. Kho dữ liệu ghi nhận **{person}** {vi} **{club}**.' if found else
-              f'Không. Kho dữ liệu không ghi nhận **{person}** {vi} **{club}**, nên mình không thể xác nhận điều này.')
-    return {**out, 'ok': True, 'route': 'confirm', 'rows': [], 'answer': answer, 'confirmed': found,
+    corroborated = career_match(rel, rows[0].get('person_qid'), rows[0].get('club_qid')) if found else None
+    answer = (f'Kho dữ liệu ghi nhận **{person}** {vi} **{club}**.' if found else
+              f'Mình chưa tìm thấy bằng chứng trong đồ thị để xác nhận **{person}** {vi} **{club}**.')
+    if found and rel in ('MANAGES', 'PLAYS_FOR'):
+        answer += (' Hồ sơ Wikidata cũng ghi nhận vai trò này.' if corroborated else
+                   ' Đây là quan hệ trích xuất từ báo. Mình chưa xác nhận được vai trò này bằng hồ sơ Wikidata.')
+    return {**out, 'ok': True, 'route': 'confirm', 'rows': [], 'answer': answer,
+            'confirmed': True if found and (rel not in ('MANAGES', 'PLAYS_FOR') or corroborated) else None,
+            'graph_recorded': found,
             'edges': [(person, rel, club)] if found else [], 'answer_mode': 'grounded_narrative'}
 
 
@@ -314,8 +365,6 @@ def why(graph, question, params, out):
             ORDER BY articles DESC LIMIT 3''', {'names': names, 'relations': relations})
     # The verb's relation first; between two named entities, any reported relation if that one is absent.
     rows = find(cued or sorted(agent.DATED)) if cued or len(names) > 1 else []
-    if not rows and len(names) > 1:
-        rows = find(sorted(agent.DATED))
     if not rows:
         return {**out, 'ok': True, 'route': 'why', 'rows': [], 'edges': [], 'answer_mode': 'grounded_narrative', 'answer':
                 'Mình chưa tìm thấy quan hệ nào như vậy trong kho dữ liệu, nên cũng không có bài báo để giải thích lý do.'}
@@ -395,6 +444,12 @@ def _tool_answer(name, args, rows):
     if name == 'community_nucleus':
         return (f'{args.get("person")} thuộc một cộng đồng Leiden; hạt nhân (lõi k trong cộng đồng) gồm: '
                 + ', '.join(f'{r["name"]} ({r["count"]} đồng đội trong nhóm)' for r in rows) + '.')
+    if name == 'network_communities':
+        return (f'Thành phần liên thông lớn nhất của mạng đồng đội được chia thành **{len(rows)} cộng đồng Leiden**. '
+                'Các nhóm được tính từ cấu trúc liên kết, không đồng nghĩa với một CLB:\n\n' + '\n'.join(
+                    f'- **{r["name"]}**: {r["count"]} người; lõi {r["nucleus"]["k"]}-core '
+                    f'({r["nucleus"]["size"]} người). Một số thành viên trung tâm: '
+                    + ', '.join(r['central_people'][:3]) + '.' for r in rows))
     if name == 'pagerank_teammates':
         return 'Xếp hạng PageRank trên mạng đồng đội (α = 0,85):\n' + '\n'.join(
             f'{i + 1}. {r["name"]}: {r["score"]:.5f}' for i, r in enumerate(rows))
@@ -418,13 +473,13 @@ def _tool_edges(graph, name, rows):
     return []
 
 
-def ask(client, graph, question, params=None):
+def ask(client, graph, question, params=None, pins=None):
     if paths.requested(question):
         return {'question':question,'notes':[],**paths.execute(graph,question)}
     parts = (split_compound(question) or split_questions(question) or split_mixed(question)) if params is None else None
     if parts:
         # One plan returns one kind of answer: ask each part on its own and show them together.
-        results = [(part, ask(client, graph, part)) for part in parts]
+        results = [(part, ask(client, graph, part, **({'pins': pins} if pins else {}))) for part in parts]
         merged = {}
         for _, r in results:
             merged.update(r.get('params') or {})
@@ -437,20 +492,42 @@ def ask(client, graph, question, params=None):
         out['notes'].append(PRESENT_NOTE)
         out['present'] = True
     report('linking')
+    mentions = []
     try:
-        params = params if params is not None else link(graph, question, corrections=out.setdefault('corrections', []))
+        params = params if params is not None else link(graph, question, corrections=out.setdefault('corrections', []), mentions=mentions, **({'pins': pins} if pins else {}))
     except ValueError as error:
         return {**out, 'ok': False, 'stage': 'linking', 'message': str(error)}
     out['params'] = params
+    if len(mentions) == 1:
+        out['focus_mention'] = mentions[0][0]
     years = year_filter(question)
     if years:
         out['years'] = years
         out['year_note'] = (f'Kết quả được lọc theo năm đăng của các bài báo ghi nhận quan hệ ({year_label(years)}), '
                             'không hẳn là năm sự việc diễn ra.')
         out['notes'].append(out['year_note'])
+    if honours.requested(question):
+        # Titles and head-coach tenures come from Wikidata season winners, not from the news graph.
+        report('analytics')
+        done = honours.execute(client, graph, question, params, years)
+        if done is not None:
+            notes = [n for n in out['notes'] if n != out.get('year_note')
+                     and not (n == PRESENT_NOTE and done.get('tool') == 'current_coach')]
+            return {**out, 'notes': notes, **done}
     outside = out_of_scope(graph, question, params, out)
     if outside:
         return outside
+    for typed, name, kind in mentions:
+        if kind != 'Club':
+            continue
+        ambiguous = re.search(r'\bduoc\s+' + re.escape(fold(typed))
+                              + r'\s+cho muon (?:den|toi)\s*(?=,|\?|$)', fold(question))
+        if ambiguous:
+            clearer = question[:ambiguous.start()] + 'được cho mượn tới ' + name + question[ambiguous.end():]
+            return {**out, 'ok': False, 'route': 'clarification', 'stage': 'loan_direction',
+                    'message': f'Bạn muốn tìm cầu thủ được mượn tới **{name}**, hay cầu thủ được **{name}** cho đội khác mượn? '
+                               'Cụm từ vừa rồi chưa rõ chiều cho mượn.',
+                    'followups': [clearer]}
     if is_comparison(question, params):
         # "Ai có ít … hơn?" is answered by comparison.py, which names the side with fewer; compare() covers
         # every other comparison (more criteria, year filters, refusals) and any "fewer" one comparison.py cannot count.
@@ -461,14 +538,14 @@ def ask(client, graph, question, params=None):
         return compare(graph, question, params, years, out)
     if params and WHY.search(fold(question)):
         return why(graph, question, params, out)
-    confirmed = confirm(graph, question, params, out) if params else None
+    confirmed = confirm(graph, question, params, out)
     if confirmed:
         return confirmed
     out['route'] = route(question, params)
     if years and out['route'] != 'planner':
         # Community summaries and the network tools describe the whole period at once.
         return {**out, 'ok': False, 'stage': 'unsupported', 'reason': 'year', 'message': UNSUPPORTED['year']}
-    path_request = bool(re.search(r'qua nhung ai|di qua ai|phai qua ai|duong di|duong noi|noi voi nhau|noi voi .* qua|ket noi .* qua', fold(question)))
+    path_request = paths.connection_requested(question)
     if path_request:
         if re.search(r'(?:qua|dung)\s+\d+\s+(?:nguoi|cau thu|buoc)|tranh|khong qua|bat buoc', fold(question)):
             return {**out,'ok':False,'stage':'path', 'message':'Công cụ hiện tìm đường đồng đội ngắn nhất. Yêu cầu số người trung gian chính xác hoặc bắt buộc/tránh một người cần điều kiện riêng; mình chưa thể khẳng định đường ngắn nhất đáp ứng điều kiện đó.'}
@@ -500,8 +577,16 @@ def ask(client, graph, question, params=None):
             edges = [(m['names'][a], 'TEAMMATE_OF', m['names'][b]) for a, b in m['network'].subgraph(ids).edges()]
             return {**out, 'ok': True, 'communities': [s for s in summaries if s['id'] in used],
                     'answer': text, 'edges': edges}
-        out['route'] = 'analytics'
-        out['notes'].append('Chưa có tóm tắt cộng đồng cho graph này; dùng công cụ phân tích.')
+        # A missing offline summary must not turn a supported network question into
+        # an unrelated model-selected count or lookup. Compute the current graph.
+        if params:
+            return {**out, 'ok': False, 'stage': 'communities', 'message':
+                    'Chưa có tóm tắt cộng đồng theo CLB cho đồ thị này. Bạn có thể hỏi các cộng đồng của toàn mạng, '
+                    'hoặc nêu một cầu thủ để xem người đó thuộc cộng đồng nào.'}
+        rows = tools(graph, 'network_communities', {})
+        return {**out, 'ok': True, 'route': 'analytics', 'tool': 'network_communities', 'args': {},
+                'rows': rows, 'edges': [], 'answer': _tool_answer('network_communities', {}, rows),
+                'notes': [*out['notes'], 'Tính trực tiếp trên graph đang kết nối; không cần tóm tắt ngoại tuyến.']}
 
     if out['route'] == 'analytics':
         report('analytics')
@@ -533,9 +618,18 @@ def ask(client, graph, question, params=None):
                     'answer': _tool_answer(name, args, rows), 'edges': _tool_edges(graph, name, rows)}
 
     report('planning')
-    result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question), years=years)
+    known = lookups.match(question, params, mentions)
+    if known:
+        plan, types = known
+        query, _ = agent.compile_plan(plan, types, requested_limit(question), years)
+        rows = graph.run(query, {**params, **(agent.year_params(years) if years else {})})
+        result = {'ok': True, 'plan': plan, 'query': query, 'rows': rows,
+                  'provenance': agent.provenance(plan, types), 'checks': [], 'attempts': []}
+        out['route'] = 'lookup'
+    else:
+        result = agent.generate_v3(client, graph, question, params, limit=requested_limit(question), years=years)
     out.update({k: result.get(k) for k in ('plan', 'query', 'checks', 'escalated', 'attempts', 'fast')})
-    if any(p.startswith(('V1','V3','V5')) for p in result.get('checks') or []):
+    if any(p.startswith(('V1','V3','V5','V6')) for p in result.get('checks') or []):
         return {**out, 'ok':False, 'stage':'verification',
                 'message':'Truy vấn chưa đáp ứng đầy đủ tên, quan hệ hoặc loại kết quả bạn hỏi. Mình chưa có câu trả lời tin cậy; bạn có thể tách yêu cầu thành từng bước để mình kiểm tra đúng điều kiện không?'}
     if not result['ok']:
@@ -553,8 +647,8 @@ def ask(client, graph, question, params=None):
         excluded = [v for k,v in params.items() if types[k]=='Club']
         if excluded:
             base = result['query'].rsplit(' RETURN ',1)[0]
-            base += ' WHERE NOT ans.canonical_name IN $excluded_anchors'
-            query_params = {**params,'excluded_anchors':excluded}
+            base += (' AND ' if ' WHERE ' in base else ' WHERE ') + 'NOT ans.canonical_name IN $excluded_anchors'
+            query_params = {**params, **(agent.year_params(years) if years else {}), 'excluded_anchors':excluded}
             out['query'] = base + ' RETURN ' + result['query'].rsplit(' RETURN ',1)[1]
             rows = graph.run(out['query'],query_params)
             filtered_total = graph.run(base+' RETURN count(DISTINCT ans) AS count',query_params)[0]['count']
@@ -568,5 +662,30 @@ def ask(client, graph, question, params=None):
     if result['provenance'].get('kind') != 'direct':
         text = text.replace(' [kết quả truy vấn graph; chưa gắn bằng chứng riêng]', '') + \
             '\n\n_Kết quả suy ra qua nhiều bước trên đồ thị; đường suy luận được vẽ ở đồ thị con bên dưới._'
+    coach_note = _coach_note(graph, result['plan'], params, types, years)
+    if coach_note:
+        text += f'\n\n_{coach_note}_'
     return {**out, 'ok': True, 'rows': rows, 'packets': packets, 'answer': text, 'total': total, 'trace': trace,
+            'coach_note': coach_note,
             'edges': portrait.plan_edges(graph, result['plan'], params, types, answers) if answers else []}
+
+
+COACH_HOPS = {'managers_of_club', 'managers_dismissed', 'managers_appointed'}
+
+
+def _coach_note(graph, plan, params, types, years):
+    """News-extracted coaches of a club checked against the club's head-coach list (Wikipedia/Wikidata)."""
+    chains = plan.get('chains') or []
+    if len(chains) != 1 or len(chains[0]['hops']) != 1 or chains[0]['hops'][0] not in COACH_HOPS:
+        return None
+    key = chains[0]['from']
+    if types.get(key) != 'Club':
+        return None
+    query, _ = agent.compile_plan({'chains': chains, 'output': 'list'}, types, 100, years)
+    names = [r['name'] for r in graph.run(query, {**params, **(agent.year_params(years) if years else {})})]
+    missing = honours.head_coach_check(graph, params[key], names)
+    if not missing:
+        return None
+    return (f'Đối chiếu với danh sách HLV trưởng của {params[key]} (Wikipedia/Wikidata): không có '
+            + ', '.join(missing[:6]) + (f' và {len(missing) - 6} người khác' if len(missing) > 6 else '')
+            + '. Quan hệ này có thể bị trích sai từ báo, hoặc người đó chỉ là HLV đội trẻ, trợ lý.')

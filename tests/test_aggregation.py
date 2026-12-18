@@ -111,6 +111,7 @@ def test_narrative_discloses_full_count_and_display_limit():
     rows = [{'name':'A','count':7,'related_names':['X']}, {'name':'B','count':6,'related_names':['Y']}]
     client = Mock(complete=Mock(return_value={'content':json.dumps({'answer':'Các cầu thủ gồm A [R1] và B [R2].','followups':[]})}))
     result = narrative.compose(client,'Ai?',{'tool':'filter_by_count','args':args,'rows':rows,'total':81},{},[])
-    assert result['answer_mode'] == 'grounded_narrative'
+    assert result['answer_mode'] == 'grounded_aggregation'
+    client.complete.assert_not_called()
     assert '81 cầu thủ' in result['answer'] and '2 trong tổng số 81' in result['answer']
     assert 'chưa bao phủ toàn bộ sự nghiệp' in result['answer']

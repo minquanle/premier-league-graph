@@ -167,6 +167,7 @@ async function loadConversation(id) {
   setEmpty(!S.turns.length);
   memoryHint(data.memory); await listConversations();
   const scroll = $('.thread-inner'); scroll.scrollTop = scroll.scrollHeight;
+  if (wide.matches && S.turns.at(-1)?.path_diagram) showAnswerGraph(S.turns.at(-1));
 }
 async function newConversation() {
   if (S.busy) return;
@@ -216,11 +217,16 @@ $('#retryModel').addEventListener('click', async () => { await api('/api/model/c
 
 // ------------------------------------------------------------------ views
 function route() {
-  const view = location.hash === '#toan-canh' ? 'overview' : 'ask';
+  const view = location.hash === '#toan-canh' ? 'overview' : location.hash === '#tim-duong' ? 'paths' : 'ask';
   $('#view-ask').hidden = view !== 'ask';
   $('#view-overview').hidden = view !== 'overview';
+  $('#view-paths').hidden = view !== 'paths';
   document.querySelectorAll('.tabs a').forEach(a => (a.dataset.view === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (view === 'overview' && !S.overviewDone) renderOverview();
+  if (view === 'paths') {
+    loadPathPlayers();
+    requestAnimationFrame(() => pathSearch.net?.fit({ maxZoomLevel: 1 }));
+  }
 }
 addEventListener('hashchange', route);
 
@@ -228,7 +234,7 @@ addEventListener('hashchange', route);
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 const SHAPE = { Club: 'square', Player: 'dot', Coach: 'diamond', Agent: 'triangle', Person: 'dot' };
 
-function drawGraph(container, payload, { labels = 'all', onNode = openEntity, answers = [] } = {}) {
+function drawGraph(container, payload, { labels = 'all', onNode = openEntity, answers = [], pathMode = false, track = true } = {}) {
   if (!window.vis || !payload.nodes.length) {
     container.append(h('div', { class: 'empty-graph' }, 'Không có cạnh nào để vẽ.'));
     return null;
@@ -247,11 +253,11 @@ function drawGraph(container, payload, { labels = 'all', onNode = openEntity, an
     const showLabel = n.focus || isAnswer || (labels === 'all' && !dense) || (ranked && n.rank <= 16);
     const c = kindColor(n.kind);
     return {
-      id: n.id, label: showLabel ? n.id : undefined, title: `${n.id} · ${KIND_VI[n.kind] || ''}`,
+      id: n.id, level: n.level, label: showLabel ? (pathMode ? n.id.replace(/ (?!.* )/, '\n') : n.id) : undefined, title: `${n.id} · ${KIND_VI[n.kind] || ''}`,
       shape: SHAPE[n.kind] || 'dot', size: n.kind === 'Club' ? size * 0.85 : size,
       color: { background: c, border: surface, highlight: { background: c, border: ink }, hover: { background: c, border: ink } },
       borderWidth: 2, borderWidthSelected: 2,
-      font: { face: 'Be Vietnam Pro', size: n.focus ? 15 : 12, color: n.focus ? ink : ink2, strokeWidth: 4, strokeColor: surface,
+      font: { face: 'Be Vietnam Pro', size: n.focus ? 15 : pathMode ? 14 : 12, color: n.focus ? ink : ink2, strokeWidth: 4, strokeColor: surface,
               bold: { face: 'Be Vietnam Pro', mod: '600' } },
       labelHighlightBold: false,
     };
@@ -259,14 +265,17 @@ function drawGraph(container, payload, { labels = 'all', onNode = openEntity, an
   const edges = payload.edges.map((e, i) => ({
     id: i, from: e.from, to: e.to, title: `${e.from} — ${e.label} — ${e.to}`,
     arrows: { to: { enabled: e.rel !== 'TEAMMATE_OF', scaleFactor: 0.42 } },
-    color: { color: e.derived ? faint : ink3, highlight: ink, hover: ink, inherit: false },
-    width: e.derived ? 1 : 1.3, smooth: false,
+    color: { color: pathMode ? ink3 : e.derived ? faint : ink3, highlight: ink, hover: ink, inherit: false },
+    label: pathMode && payload.edges.length <= 8 ? e.label : undefined,
+    font: { face: 'Be Vietnam Pro', size: 10, color: ink2, strokeWidth: 4, strokeColor: surface, align: 'top' },
+    width: pathMode ? 1.6 : e.derived ? 1 : 1.3, smooth: false,
   }));
   const data = { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) };
   const net = new vis.Network(container, data, {
     autoResize: true,
-    layout: { randomSeed: 11 },
-    physics: {
+    layout: pathMode ? { hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed',
+      levelSeparation: 190, nodeSpacing: 44, treeSpacing: 100, blockShifting: false, parentCentralization: true } } : { randomSeed: 11 },
+    physics: pathMode ? false : {
       solver: 'forceAtlas2Based', minVelocity: 0.75,
       // Ranked overviews stay compact; answer and ego graphs (often star-shaped) get room for their labels.
       forceAtlas2Based: labels === 'ranked' || dense
@@ -276,6 +285,7 @@ function drawGraph(container, payload, { labels = 'all', onNode = openEntity, an
     },
     interaction: { hover: true, tooltipDelay: 120, keyboard: false, zoomSpeed: 0.6, hideEdgesOnDrag: total > 60 },
   });
+  if (pathMode) requestAnimationFrame(() => { net.fit({ maxZoomLevel: 1 }); net.moveTo({ scale: net.getScale() * 0.88 }); });
   // maxZoomLevel keeps a three-node answer from being blown up to fill the panel. fit() frames node centres only,
   // so step back 12% to keep the labels of the outermost nodes inside the panel.
   net.once('stabilizationIterationsDone', () => {
@@ -296,7 +306,7 @@ function drawGraph(container, payload, { labels = 'all', onNode = openEntity, an
     data.nodes.update(nodes.map(n => ({ id: n.id, opacity: 1 })));
     data.edges.update(edges.map(e => ({ id: e.id, color: { ...e.color, opacity: 1 } })));
   });
-  S.nets.push(net);
+  if (track) S.nets.push(net);
   return net;
 }
 
@@ -344,6 +354,7 @@ async function showConstellation() {
 }
 
 function showAnswerGraph(turn) {
+  if (turn.path_diagram?.paths?.length) return showPathDiagram(turn);
   const g = turn.graph;
   S.canvasEntity = null;
   const graph = h('div', { class: 'stage-graph' });
@@ -355,6 +366,60 @@ function showAnswerGraph(turn) {
   const answers = (turn.packets || turn.rows || []).map(p => (p.data || p).name).filter(Boolean);
   drawGraph(graph, g, { answers });
   openCanvas();
+}
+
+function showPathDiagram(turn) {
+  const d = turn.path_diagram, levels = new Map();
+  d.paths.forEach(p => p.nodes.forEach((name, i) => levels.set(name, Math.min(levels.get(name) ?? i, i))));
+  const edgeKey = e => e.rel === 'TEAMMATE_OF' ? [e.from, e.to].sort().join('\0') + '\0' + e.rel : [e.from,e.to,e.rel].join('\0');
+  const keys = new Set(d.paths.flatMap(p => p.steps.map(edgeKey)));
+  const g = { nodes: turn.graph.nodes.filter(n => levels.has(n.id)).map(n => ({ ...n,
+      level: levels.get(n.id), focus: d.endpoints.includes(n.id) })),
+    edges: turn.graph.edges.filter(e => keys.has(edgeKey(e))) };
+  S.canvasEntity = null;
+  const graph = h('div', { class: 'stage-graph', role: 'img', 'aria-label': 'Sơ đồ đường đi từ ' + d.endpoints.join(' đến ') });
+  const list = h('ol', { class: 'path-list' });
+  const constraints = d.constraints || {};
+  const conditions = [];
+  if (constraints.exact_edges != null) conditions.push(`Đúng ${constraints.exact_edges - 1} người trung gian`);
+  if (constraints.required?.length) conditions.push('Bắt buộc qua: ' + constraints.required.join(', '));
+  if (constraints.avoided?.length) conditions.push('Tránh: ' + constraints.avoided.join(', '));
+  let net;
+  const fit = () => { if (net) { net.fit({ maxZoomLevel: 1 }); net.moveTo({ scale: net.getScale() * 0.88 }); } };
+  const controls = h('div', { class: 'path-controls', 'aria-label': 'Điều khiển sơ đồ' },
+    h('button', { type: 'button', 'aria-label': 'Thu nhỏ sơ đồ', onclick: () => net && net.moveTo({ scale: net.getScale() / 1.25 }) }, '−'),
+    h('button', { type: 'button', 'aria-label': 'Phóng to sơ đồ', onclick: () => net && net.moveTo({ scale: net.getScale() * 1.25 }) }, '+'),
+    h('button', { type: 'button', onclick: fit }, 'Vừa khung'));
+  const caveat = d.kind === 'shared_teammates'
+    ? 'Mỗi nhánh đi qua một đồng đội chung; không khẳng định hai điểm đầu–cuối từng cùng đội.'
+    : 'Các cạnh đồng đội được suy ra từ giai đoạn cùng CLB trong Wikidata.';
+  setCanvas('Sơ đồ đường đi', h('div', { class: 'stage path-stage fade' },
+    h('div', { class: 'stage-head' }, h('p', { class: 'eyebrow' }, 'KẾT NỐI TRONG ĐỒ THỊ'),
+      h('h3', {}, d.endpoints.join(' → ')),
+      h('p', {}, `${int(g.nodes.length)} nút · ${int(g.edges.length)} cạnh · ${int(d.paths.length)} chuỗi hiển thị`),
+      conditions.length ? h('p', { class: 'path-conditions' }, conditions.join(' · ')) : null),
+    h('div', { class: 'path-chart' }, graph, controls), legend(g),
+    h('section', { class: 'path-chains', 'aria-label': 'Chuỗi kết nối' },
+      h('h4', {}, 'Chuỗi kết nối'), h('p', {}, 'Chọn một chuỗi để làm nổi bật trên sơ đồ. Bấm vào nút để xem chân dung.'), list,
+      d.available > d.paths.length ? h('p', {}, `Hiển thị ${d.paths.length} trong ${d.available} chuỗi có trong kết quả.`) : null,
+      h('p', { class: 'path-note' }, caveat))), { back: true });
+  openCanvas();
+  net = drawGraph(graph, g, { pathMode: true });
+  d.paths.forEach((p, i) => {
+    const button = h('button', { type: 'button', class: 'path-choice', 'aria-pressed': 'false',
+      onclick: () => {
+        list.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+        if (net) {
+          net.setSelection({ nodes: p.nodes, edges: g.edges.map((e, index) => ({ e, index }))
+            .filter(({e}) => p.steps.some(s => edgeKey(s) === edgeKey(e))).map(({index}) => index) }, { highlightEdges: false });
+        }
+      } }, h('span', { class: 'path-index' }, String(i + 1).padStart(2, '0')),
+      h('span', { class: 'path-sequence' }, p.nodes.flatMap((name, j) => [j ? h('span', { class: 'path-link' },
+        ' → ', h('span', {}, p.steps[j - 1].label), ' → ') : null,
+        h('span', { class: d.endpoints.includes(name) ? 'path-endpoint' : 'path-person' }, name)])),
+      h('span', { class: 'path-length' }, `${p.steps.length} bước`));
+    list.append(h('li', {}, button));
+  });
 }
 
 async function openEntity(name) {
@@ -437,7 +502,7 @@ $('#composer').addEventListener('submit', e => {
   submit(input.value);
 });
 
-const ROUTE_VI = { analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước',
+const ROUTE_VI = { lookup: 'Tra cứu quan hệ trên đồ thị', analytics: 'Công cụ phân tích mạng', planner: 'Lập kế hoạch truy vấn nhiều bước',
   compare: 'So sánh bằng phép đếm trên đồ thị', why: 'Tra quan hệ và bài báo nguồn',
   global: 'Câu hỏi toàn mạng: tóm tắt cộng đồng (GraphRAG)', compound: 'Câu hỏi ghép: trả lời từng phần' };
 const CHECKS = [['V1', 'Dùng đủ thực thể'], ['V2', 'Vai trò khớp'], ['V3', 'Có quan hệ được hỏi'], ['V5', 'Đúng loại đáp án'], ['V4', 'Có kết quả']];
@@ -536,6 +601,7 @@ async function submit(raw) {
   ai.replaceChildren(...[explained(turn) ? reasoning(turn, reasonSummary(turn)) : null, answer, actions(turn, answer)].filter(Boolean));
   await listConversations();
   done();
+  if (wide.matches && turn.path_diagram) showAnswerGraph(turn);
 
   function done() { S.busy = false; S.abort = null; autosize(); for (const id of CONVERSATION_CONTROLS) $('#' + id).disabled = false; input.focus(); }
 }
@@ -567,7 +633,7 @@ function actions(turn, answer) {
   }
   row.append(h('button', { type: 'button', class: 'act', title: 'Hỏi lại', 'aria-label': 'Hỏi lại câu này', html: ICON.retry, onclick: () => submit(turn.question) }));
   if (turn.graph && turn.graph.edges && turn.graph.edges.length)
-    row.append(h('button', { type: 'button', class: 'act', title: 'Xem đồ thị con của câu trả lời', html: ICON.graph, onclick: () => showAnswerGraph(turn) }, 'Đồ thị con'));
+    row.append(h('button', { type: 'button', class: 'act', title: 'Xem đồ thị con của câu trả lời', html: ICON.graph, onclick: () => showAnswerGraph(turn) }, turn.path_diagram ? 'Sơ đồ đường đi' : 'Đồ thị con'));
   return row;
 }
 
@@ -841,6 +907,69 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!search.hidden) closeSearch(); else if (!wide.matches && $('#view-ask').dataset.sidebar === 'open') setSidebar(false); else if (!wide.matches) $('#view-ask').dataset.canvas = 'closed'; }
 });
 
+// ------------------------------------------------------------------ shortest-path page
+const pathSearch = { net: null, loading: false, loaded: false, busy: false };
+async function loadPathPlayers() {
+  if (pathSearch.loaded || pathSearch.loading) return;
+  pathSearch.loading = true;
+  const names = await api('/api/path/entities');
+  pathSearch.loading = false;
+  if (!Array.isArray(names)) {
+    $('#pathStatus').textContent = names.message || 'Chưa tải được danh sách thực thể.';
+    return;
+  }
+  $('#pathPlayers').replaceChildren(...names.map(name => h('option', { value: name })));
+  pathSearch.loaded = true;
+  if (!pathSearch.busy && $('#pathResult').hidden) $('#pathStatus').textContent = 'Nhập tên hoặc chọn từ danh sách gợi ý.';
+}
+$('#pathSwap').addEventListener('click', () => {
+  const a = $('#pathStart'), b = $('#pathEnd');
+  [a.value, b.value] = [b.value, a.value];
+});
+$('#pathForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (pathSearch.busy) return;
+  pathSearch.busy = true;
+  const result = $('#pathResult'), status = $('#pathStatus');
+  pathSearch.net?.destroy(); pathSearch.net = null;
+  result.replaceChildren(); result.hidden = true;
+  const body = { start: $('#pathStart').value.trim(), end: $('#pathEnd').value.trim() };
+  const controls = [...$('#pathForm').querySelectorAll('button, input')];
+  controls.forEach(control => { control.disabled = true; });
+  $('#pathSubmit').textContent = 'Đang tìm…';
+  status.textContent = 'Đang tìm đường đi ngắn nhất…';
+  try {
+    const data = await api('/api/path', body);
+    if (!data.ok) { status.textContent = data.message || 'Chưa tìm được đường đi.'; return; }
+    $('#pathStart').value = data.start; $('#pathEnd').value = data.end;
+    if (!data.found) {
+      status.textContent = `Không có đường nối ${data.start} và ${data.end} trong đồ thị hiện có.`;
+      return;
+    }
+    status.textContent = `Đường ngắn nhất có ${data.hops} kết nối, qua ${data.hops - 1} thực thể trung gian.`;
+    const names = data.rows.map(row => row.name);
+    const graph = h('div', { class: 'path-search-graph', role: 'img', 'aria-label': `Đường đi từ ${data.start} đến ${data.end}` });
+    const zoom = h('div', { class: 'path-controls', 'aria-label': 'Điều khiển đồ thị' },
+      h('button', { type: 'button', 'aria-label': 'Thu nhỏ', onclick: () => pathSearch.net?.moveTo({ scale: pathSearch.net.getScale() / 1.25 }) }, '−'),
+      h('button', { type: 'button', 'aria-label': 'Phóng to', onclick: () => pathSearch.net?.moveTo({ scale: pathSearch.net.getScale() * 1.25 }) }, '+'),
+      h('button', { type: 'button', onclick: () => pathSearch.net?.fit({ maxZoomLevel: 1 }) }, 'Vừa khung'));
+    result.replaceChildren(h('div', { class: 'path-search-chart' }, graph, zoom),
+      h('ol', { class: 'path-search-chain', 'aria-label': 'Thứ tự thực thể trên đường đi' }, names.map((name, i) => h('li', {},
+        i ? h('span', { class: 'path-search-relation' }, `${data.steps[i-1].symmetric ? '—' : data.steps[i-1].reverse ? '←' : '→'} ${data.steps[i-1].label} ${data.steps[i-1].symmetric ? '—' : data.steps[i-1].reverse ? '←' : '→'} `) : null, name))),
+      legend(data.graph),
+      h('p', { class: 'path-note' }, 'Tìm theo số cạnh ít nhất, đi được qua quan hệ theo cả hai chiều. Mũi tên thể hiện chiều quan hệ được lưu trong đồ thị.'));
+    result.hidden = false;
+    const levels = new Map(names.map((name, i) => [name, i]));
+    const payload = { ...data.graph, nodes: data.graph.nodes.map(n => ({ ...n, level: levels.get(n.id) })) };
+    await document.fonts.ready;
+    pathSearch.net = drawGraph(graph, payload, { pathMode: true, track: false, onNode: null });
+  } finally {
+    pathSearch.busy = false;
+    controls.forEach(control => { control.disabled = false; });
+    $('#pathSubmit').textContent = 'Tìm đường đi';
+  }
+});
+
 // ------------------------------------------------------------------ start
 route();
 $('#intro').classList.add('reveal');
@@ -849,5 +978,5 @@ if (wide.matches) openCanvas();
 let sidePref; try { sidePref = localStorage.getItem('plg.sidebar'); } catch (_) {}
 setSidebar(wide.matches && sidePref === 'open');
 S.ready = initConversations();
-refreshStatus().then(() => showConstellation());
+refreshStatus().then(async () => { await S.ready; if (!S.turns.at(-1)?.path_diagram) showConstellation(); });
 input.focus();

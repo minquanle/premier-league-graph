@@ -13,6 +13,7 @@ of the reasoning trace:
   V5  the answer type the question asks for ("CLB nào", "ai", "bao nhiêu") must match the plan
 """
 import re
+from .query import fold
 
 # hop -> (role its input should have, role of its output); None = no expectation.
 ROLE_IO = {
@@ -38,6 +39,7 @@ FAMILY = {
     'criticized_targets': 'CRIT', 'critics_of': 'CRIT', 'clubs_criticized': 'CRIT', 'critics_of_club': 'CRIT',
     'clients_of_agent': 'AGENT', 'agents_of': 'AGENT',
     'loan_destinations': 'LOAN', 'players_loaned_in': 'LOAN',
+    'transfer_destinations': 'TRANSFER', 'players_transferred_in': 'TRANSFER',
     'clubs_appointed_by': 'APPOINT', 'managers_appointed': 'APPOINT',
     'clubs_dismissed_by': 'DISMISS', 'managers_dismissed': 'DISMISS',
     'contract_extended_with': 'EXTEND', 'players_extended_by': 'EXTEND',
@@ -48,10 +50,12 @@ FAMILY = {
 CUES = {
     'TEAM': r'đồng đội|chơi cùng|sát cánh',
     'COACHED': r'học trò|dưới quyền|huấn luyện',
+    'MANAGES': r'dẫn dắt',
     'PLAYS': r'chơi cho|khoác áo|thi đấu cho|cầu thủ của',
     'CRIT': r'chỉ trích|chê bai',
     'AGENT': r'người đại diện|đại diện cho|\bagent\b',
     'LOAN': r'cho mượn|theo dạng mượn',
+    'TRANSFER': r'chuyển nhượng|chuyển đến|chuyển sang',
     'APPOINT': r'bổ nhiệm',
     'DISMISS': r'sa thải|sa\-thải',
     'EXTEND': r'gia hạn',
@@ -78,11 +82,11 @@ def effective_roles(graph, names):
 
 def expected_answer(question):
     """'count', 'Club', 'Person' or None, read from the question word."""
-    q = question.lower()
-    if re.search(r'bao nhiêu|số lượng|\bđếm\b', q):
+    q = fold(question)
+    if re.search(r'bao nhieu|so luong|\bdem\b', q):
         return 'count'
-    club = re.search(r'(clb|câu lạc bộ|đội bóng|đội) nào', q)
-    person = re.search(r'\bai\b|(hlv|cầu thủ|người|học trò|thân chủ|người đại diện) nào', q)
+    club = re.search(r'(clb|cau lac bo|doi bong|doi) nao', q)
+    person = re.search(r'\bai\b|(hlv|cau thu|nguoi|hoc tro|than chu|nguoi dai dien) nao', q)
     if club and not person:
         return 'Club'
     if person and not club:
@@ -90,9 +94,18 @@ def expected_answer(question):
     return None
 
 
+def requested_role(question):
+    q = fold(question)
+    if re.match(r'\s*(?:nhung )?cau thu nao\b|\s*trong so (?:cac|nhung) cau thu\b', q):
+        return 'Player'
+    if re.match(r'\s*(?:nhung )?(?:hlv|huan luyen vien) nao\b|\s*trong so (?:cac|nhung) (?:hlv|huan luyen vien)\b', q):
+        return 'Coach'
+    return None
+
+
 def check_plan(plan, question, params, types, roles, hops, rows=None):
     """List of problems found in a type-valid plan (empty list = nothing suspicious)."""
-    problems, q = [], question.lower()
+    problems, q = [], fold(question)
     unused = sorted(set(params) - {c['from'] for c in plan['chains']})
     if unused:
         problems.append('V1: the question also names ' + ', '.join(f'{k}={params[k]!r}' for k in unused)
@@ -109,25 +122,39 @@ def check_plan(plan, question, params, types, roles, hops, rows=None):
             current, who = ({give}, f'the result of {hop}') if give else (None, f'the result of {hop}')
     families = {FAMILY.get(h) for c in plan['chains'] for h in c['hops']}
     for family, cue in CUES.items():
-        found = re.search(cue, q)
+        found = re.search(fold(cue), q)
         if not found or family in families:
             continue
         # "huấn luyện" also describes managing a club; only "học trò"/"dưới quyền" insist on the player-coach link.
-        if family == 'COACHED' and 'MANAGES' in families and not re.search(r'học trò|dưới quyền', q):
+        if family == 'COACHED' and 'MANAGES' in families and not re.search(r'hoc tro|duoi quyen', q):
             continue
+        if family == 'MANAGES' and 'COACHED' in families and all(t == 'Person' for t in types.values()):
+            continue  # "HLV từng dẫn dắt Salah" also means a player-coach relation.
         # "Cầu thủ của Southampton chuyển sang CLB nào" is what a transfer-flow hop counts.
-        if family == 'PLAYS' and 'FLOW' in families:
+        if family in ('PLAYS', 'TRANSFER') and 'FLOW' in families:
             continue
-        problems.append(f'V3: the question says "{found.group()}" but no hop of that relation is in the plan')
+        if family == 'TRANSFER' and 'LOAN' in families and re.search(r'cho muon|dang muon', q):
+            continue
+        cue_text = question.lower()[found.start():found.end()]
+        problems.append(f'V3: the question says "{cue_text}" but no hop of that relation is in the plan')
     want = expected_answer(question)
+    role = requested_role(question)
+    for chain in plan['chains']:
+        end_role = ROLE_IO.get(chain['hops'][-1], (None, None))[1]
+        if role and end_role and role != end_role:
+            problems.append(f'V6: the requested answers are {role} entities, but the branch from '
+                            + chain['from'] + f' ends with {end_role} entities')
     end = hops[plan['chains'][0]['hops'][-1]][3]
     if want == 'count' and plan['output'] != 'count':
         problems.append('V5: the question asks how many, but the plan output is a list')
-    elif want in ('Club', 'Person') and plan['output'] == 'list' and end != want:
-        problems.append(f'V5: the question asks for a {want}, but the plan returns {end} entities')
+    elif want in ('Club', 'Person'):
+        if plan['output'] != 'list':
+            problems.append(f'V5: the question asks which {want} entities, but the plan output is a count')
+        if end != want:
+            problems.append(f'V5: the question asks for a {want}, but the plan returns {end} entities')
     if rows is not None:
         empty = not rows or (plan['output'] == 'count' and rows[0].get('count') == 0)
-        if empty and not re.search(EXISTENCE, q):
+        if empty and not re.search(fold(EXISTENCE), q):
             problems.append('V4: the plan returns nothing; check relation directions and hops')
     return problems
 
@@ -158,7 +185,7 @@ def _critic_role(name, q):
 
 
 def fix_directions(plan, question, params):
-    """The plan with reversed criticism hops corrected, and whether anything changed."""
+    """Correct explicit criticism/coaching directions without guessing from a person's label."""
     import copy
     import unicodedata
     q = unicodedata.normalize('NFC', question).lower()
@@ -171,4 +198,30 @@ def fix_directions(plan, question, params):
         if chain['hops'][0] in swap:
             chain['hops'][0] = swap[chain['hops'][0]]
             changed = True
+        if chain['hops'][0] in ('coaches_of_player', 'players_coached'):
+            direction = _coaching_direction(question, params[chain['from']])
+            if direction and chain['hops'][0] != direction:
+                chain['hops'][0] = direction
+                changed = True
     return fixed, changed
+
+
+def _coaching_direction(question, name):
+    """Unambiguous active/passive forms; a coach can also have been a player."""
+    q = fold(question)
+    for mention in dict.fromkeys((fold(name), fold(name).split()[-1])):
+        match = re.search(r'(?<!\w)' + re.escape(mention) + r'(?!\w)', q)
+        if not match:
+            continue
+        before, after = q[:match.start()], q[match.end():]
+        if re.search(r'(?:hoc tro|cau thu)\s+(?:cua|duoi quyen)\s*$', before):
+            return 'players_coached'
+        if re.search(r'(?:hlv|huan luyen vien)\s+(?:cua|cho)\s*$', before):
+            return 'coaches_of_player'
+        if re.match(r'\s*(?:da\s+)?(?:tung\s+)?duoc\s+.{0,40}huan luyen', after):
+            return 'coaches_of_player'
+        if re.match(r'\s*(?:da\s+)?(?:tung\s+)?huan luyen\b', after):
+            return 'players_coached'
+        if re.search(r'huan luyen\s*$', before):
+            return 'coaches_of_player'
+    return None

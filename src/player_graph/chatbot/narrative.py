@@ -19,6 +19,8 @@ Nếu chỉ là một phần kết quả, nói rõ giới hạn, không coi số
 Với filter_by_count, nêu tổng số khớp (R0), số đang hiển thị và điều kiện lọc; mỗi dòng có số liên kết riêng.
 related_names là danh sách dùng để đếm DISTINCT. Số CLB được ghi nhận trong kho dữ liệu có thể chưa đủ toàn bộ sự nghiệp.
 Phân biệt cạnh từ báo và đường suy diễn Wikidata; đồng đội của A từng làm việc với HLV B không chứng minh B huấn luyện A.
+Phép giao các nhánh trả về người/CLB chung của các đầu vào, không chứng minh các đầu vào có quan hệ trực tiếp.
+Đồng đội chung của A và B có thể chơi cùng mỗi người ở CLB và thời gian khác nhau; không suy ra A và B cùng đội.
 Với chân dung, outgoing=true nghĩa là nhân vật đang hỏi là đầu quan hệ; outgoing=false là chiều ngược lại.
 Mỗi nhận định từ dữ liệu phải gắn mã dòng [R1], [R2]... đúng dòng cung cấp thông tin.
 Chỉ dùng mã có trong CONTEXT. Không tự viết URL, mã nguồn khác, ngày, tên hoặc số liệu chưa được cung cấp.
@@ -34,13 +36,13 @@ SCHEMA = {'type': 'object', 'properties': {'answer': {'type': 'string'},
           'required': ['answer', 'followups'], 'additionalProperties': False}
 
 
-def facts_for(result):
+def facts_for(result, limit=30):
     packets = result.get('packets') or [
         {'row_id': f'R{i+1}', 'data': row, 'sources': [], 'provenance_kind': 'aggregate'}
         for i, row in enumerate(result.get('rows') or [])]
     return [{'row_id': p['row_id'], 'data': p['data'], 'kind': p.get('provenance_kind'),
              'sources': [{k: s[k] for k in ('source_id', 'quote', 'url', 'rule', 'witnesses') if k in s}
-                         for s in p.get('sources', [])[:2]]} for p in packets[:30]]
+                         for s in p.get('sources', [])[:2]]} for p in packets[:limit]]
 
 
 def _citations(text, facts):
@@ -106,8 +108,164 @@ def _tidy(text):
     return re.sub(r' {2,}', ' ', text).strip()
 
 
+def _shared_teammates(result):
+    """An intersection of teammate sets proves shared neighbours, not a direct teammate edge.
+
+    Keep this relation meaning in code: a row citation alone cannot validate a
+    writer's claim that the two anchors played together at an invented club.
+    """
+    plan = result.get('plan') or {}
+    chains = plan.get('chains') or []
+    params = result.get('params') or {}
+    if len(chains) < 2 or any(c.get('hops') != ['teammates'] for c in chains):
+        return None
+    anchors = [params.get(c.get('from')) for c in chains]
+    if any(not isinstance(n, str) or not n for n in anchors) or len(set(anchors)) != len(anchors):
+        return None
+    who = ', '.join(f'**{n}**' for n in anchors[:-1]) + ' và **' + anchors[-1] + '**'
+    rows = result.get('rows') or []
+    names = [str(r['name']) for r in rows if r.get('name')]
+    if plan.get('output') == 'count':
+        if len(rows) != 1 or not isinstance(rows[0].get('count'), int):
+            return None
+        answer = f'Trong dữ liệu hiện có, {who} có **{rows[0]["count"]} đồng đội chung**.'
+    elif plan.get('output') == 'list':
+        if not names:
+            answer = f'Mình chưa tìm thấy đồng đội chung của {who} trong dữ liệu hiện có.'
+        else:
+            total = result.get('total')
+            if isinstance(total, int) and total >= len(names):
+                answer = f'Trong dữ liệu hiện có, {who} có **{total} đồng đội chung**.'
+                if total > len(names):
+                    answer += f' Mình đang hiển thị {len(names)} người:'
+            else:
+                answer = f'Những người từng là đồng đội của cả {who} gồm:'
+            answer += '\n\n' + (', '.join(f'**{n}**' for n in names) + '.' if len(names) <= 8
+                                   else '\n'.join(f'- **{n}**' for n in names))
+    else:
+        return None
+    answer += ('\n\nMỗi người trong danh sách có thể từng chơi cùng từng cầu thủ ở CLB hoặc thời gian khác nhau. '
+               'Phép tìm đồng đội chung không khẳng định các cầu thủ được hỏi từng thi đấu cùng nhau.'
+               if names else '\n\nKết quả này không đủ để kết luận các cầu thủ được hỏi từng thi đấu cùng nhau hay chưa.')
+    return {'answer': answer, 'sources': [], 'followups': [], 'displayed_names': names,
+            'answer_mode': 'grounded_shared_teammates'}
+
+
+RELATION_TEXT = {
+    'clubs_played_for': ('CLB', 'mà {s} từng thi đấu cho'),
+    'players_of_club': ('cầu thủ', 'từng thi đấu cho {s}'),
+    'clubs_managed': ('CLB', 'mà {s} từng dẫn dắt'),
+    'managers_of_club': ('HLV', 'từng dẫn dắt {s}'),
+    'transfer_destinations': ('CLB', 'mà {s} từng chuyển nhượng đến'),
+    'players_transferred_in': ('cầu thủ', 'từng chuyển nhượng đến {s}'),
+    'loan_destinations': ('CLB', 'mà {s} từng được cho mượn đến'),
+    'players_loaned_in': ('cầu thủ', 'từng được cho mượn đến {s}'),
+    'contract_extended_with': ('CLB', 'mà {s} từng gia hạn hợp đồng'),
+    'players_extended_by': ('cầu thủ', 'từng gia hạn hợp đồng với {s}'),
+    'clubs_negotiating_for': ('CLB', 'từng đàm phán chiêu mộ {s}'),
+    'negotiation_targets': ('cầu thủ', 'mà {s} từng đàm phán chiêu mộ'),
+    'clubs_appointed_by': ('CLB', 'từng bổ nhiệm {s} làm HLV'),
+    'managers_appointed': ('HLV', 'từng được {s} bổ nhiệm'),
+    'clubs_dismissed_by': ('CLB', 'từng sa thải {s}'),
+    'managers_dismissed': ('HLV', 'từng bị {s} sa thải'),
+    'clubs_resigned_from': ('CLB', 'mà {s} từng từ chức'),
+    'clients_of_agent': ('người', 'được {s} đại diện'),
+    'agents_of': ('người đại diện', 'của {s}'),
+    'criticized_targets': ('người', 'từng bị {s} chỉ trích'),
+    'critics_of': ('người', 'từng chỉ trích {s}'),
+    'clubs_criticized': ('CLB', 'từng bị {s} chỉ trích'),
+    'critics_of_club': ('người', 'từng chỉ trích {s}'),
+    'conflicts_with': ('người', 'có xung đột với {s}'),
+    'teammates': ('đồng đội', 'của {s}'),
+    'coaches_of_player': ('HLV', 'từng huấn luyện {s}'),
+    'players_coached': ('cầu thủ', 'từng được {s} huấn luyện'),
+    'transfer_flow_to': ('CLB', 'từng nhận cầu thủ chuyển từ {s}'),
+    'transfer_flow_from': ('CLB', 'từng có cầu thủ chuyển sang {s}'),
+}
+
+
+def _relation_answer(result, memory):
+    """Keep relation direction in the answer tied to the executed plan.
+
+    Correct row citations alone cannot validate a model's claim about who
+    coached whom. These closed-catalogue results have an exact meaning already;
+    express that meaning directly, including nested hops and intersections.
+    """
+    plan, params = result.get('plan') or {}, result.get('params') or {}
+    if (result.get('selection') or {}).get('constraints') or result.get('tool'):
+        return None
+    chains = plan.get('chains') or []
+    if not chains or plan.get('output') not in ('list', 'count'):
+        return None
+    descriptions, noun = [], ''
+    for chain in chains:
+        subject = params.get(chain.get('from'))
+        if not subject or not chain.get('hops'):
+            return None
+        subject = f'**{subject}**'
+        for hop in chain['hops']:
+            if hop not in RELATION_TEXT:
+                return None
+            noun, clause = RELATION_TEXT[hop]
+            description = noun + ' ' + clause.format(s=subject)
+            subject = 'các ' + description
+        descriptions.append(description)
+    rows = result.get('rows') or []
+    facts = facts_for(result, limit=100)
+    names = [str(r['name']) for r in rows if r.get('name')]
+    scope = (' ' + descriptions[0]) if len(descriptions) == 1 else (
+        f' {noun} cùng thuộc các nhóm: ' + '; '.join(descriptions))
+    if plan['output'] == 'count':
+        if len(rows) != 1 or type(rows[0].get('count')) is not int:
+            return None
+        answer = f'Trong dữ liệu hiện có, mình tìm được **{rows[0]["count"]}**' + scope + '.'
+        sources = []
+    elif not names:
+        answer, sources = 'Mình chưa tìm thấy' + scope + ' trong dữ liệu hiện có.', []
+    else:
+        by_name = {str(p['data'].get('name')): p['row_id'] for p in facts}
+        total = result.get('total')
+        displayed = names[:8] if memory.get('style') == 'short' else names
+        answer = 'Theo dữ liệu hiện có,' + scope + ' gồm:'
+        if isinstance(total, int) and total > len(displayed):
+            answer += f' (hiển thị {len(displayed)} trong tổng số {total})'
+        def render_names(items):
+            cited = [f'**{n}**' + (f' [{by_name[n]}]' if n in by_name else '') for n in items]
+            return ', '.join(cited) + '.' if len(cited) <= 8 else '\n'.join('- ' + n for n in cited)
+
+        checked = {p['data']['name']: p['career_match'] for p in result.get('packets', [])
+                   if 'career_match' in p and p['data'].get('name')}
+        if checked and any(checked.get(n) is not True for n in displayed):
+            matched = [n for n in displayed if checked.get(n) is True]
+            pending = [n for n in displayed if checked.get(n) is not True]
+            answer = 'Kết quả đối chiếu cho nhóm' + scope + '.'
+            if isinstance(total, int) and total > len(displayed):
+                answer += f' Đang hiển thị {len(displayed)} trong tổng số {total} kết quả.'
+            if matched:
+                answer += '\n\nHồ sơ Wikidata cũng ghi nhận vai trò tại CLB:\n' + render_names(matched)
+            answer += '\n\nĐồ thị trích xuất từ báo, còn cần kiểm chứng:\n' + render_names(pending)
+            displayed = matched + pending
+        else:
+            answer += '\n\n' + render_names(displayed)
+        answer, sources = _citations(answer, facts + ([{'row_id': 'R0', 'data': {'total': total, 'shown': len(displayed)}, 'sources': []}]
+                                                     if isinstance(total, int) else []))
+        names = displayed
+    derived = {'teammates', 'coaches_of_player', 'players_coached', 'transfer_flow_to', 'transfer_flow_from'}
+    if any(h in derived for c in chains for h in c['hops']):
+        answer += '\n\nĐồ thị suy ra liên kết từ các giai đoạn ở cùng CLB trên Wikidata.' if not any(
+            h.startswith('transfer_flow') for c in chains for h in c['hops']) else '\n\nDòng chuyển đội được suy ra từ các giai đoạn sự nghiệp trên Wikidata.'
+    return {'answer': answer, 'sources': sources, 'followups': [], 'displayed_names': names,
+            'answer_mode': 'grounded_relation'}
+
+
 def fallback(result):
     """Still answer in sentences if the model is offline or its prose fails validation."""
+    shared = _shared_teammates(result)
+    if shared is not None:
+        return shared['answer'], shared['sources']
+    relation = _relation_answer(result, {})
+    if relation is not None:
+        return relation['answer'], relation['sources']
     rows = result.get('rows') or [p['data'] for p in result.get('packets') or []]
     if result.get('tool') == 'filter_by_count':
         from .aggregation import answer
@@ -192,7 +350,8 @@ PRESENT_NOTE = 'Đồ thị lưu quan hệ đã được báo chí ghi nhận th
 def _caveats(result, out):
     """Caveats go inside the answer itself (the chat view shows no separate notes): a "currently" question,
     and a year filter that works on article dates."""
-    for note in ([PRESENT_NOTE] if result.get('present') else []) + ([result['year_note']] if result.get('year_note') else []):
+    for note in (([PRESENT_NOTE] if result.get('present') else []) + ([result['year_note']] if result.get('year_note') else [])
+                 + ([result['coach_note']] if result.get('coach_note') else [])):
         if note not in out['answer']:
             out['answer'] += f'\n\n_{note}_'
     return out
@@ -205,6 +364,25 @@ def compose(client, question, result, memory, recent):
 
 
 def _compose(client, question, result, memory, recent):
+    if result.get('tool') == 'filter_by_count':
+        answer, sources = fallback(result)
+        return {'answer': answer, 'sources': sources, 'followups': [],
+                'displayed_names': [r['name'] for r in result.get('rows', []) if r.get('name')],
+                'answer_mode': 'grounded_aggregation'}
+    if result.get('tool') in ('network_communities', 'network_core', 'community_nucleus',
+                              'pagerank_teammates', 'top_clubs', 'count_players', 'filter_previous_set') and result.get('answer'):
+        return {'answer': result['answer'], 'sources': [], 'followups': [],
+                'displayed_names': [r['name'] for r in result.get('rows', []) if r.get('name')],
+                'answer_mode': 'grounded_analytics'}
+    if result.get('route') == 'confirm' and result.get('answer'):
+        return {'answer': result['answer'], 'sources': result.get('sources') or [], 'followups': [],
+                'displayed_names': [], 'answer_mode': result.get('answer_mode') or 'grounded_confirmation'}
+    shared = _shared_teammates(result)
+    if shared is not None:
+        return shared
+    relation = _relation_answer(result, memory)
+    if relation is not None:
+        return relation
     if result.get('tool')=='constrained_path':
         return {'answer':result['answer'],'sources':[],'followups':[], 'displayed_names':[r['name'] for r in result['rows']], 'answer_mode':'grounded_path'}
     if result.get('tool') == 'path_between':
@@ -233,7 +411,7 @@ def _compose(client, question, result, memory, recent):
     preference = memory.get('style', 'normal')
     payload = {'question': question, 'standalone_question': result.get('resolved_question') or result.get('question'),
                'style': preference, 'present_tense_question': bool(result.get('present')),
-               'recent_conversation': [{'question': t['question'], 'answer': t['result'].get('answer', '')[:450]} for t in recent[-3:]],
+               'recent_questions': [t['question'] for t in recent[-3:]],
                'CONTEXT': context}
     try:
         if client is None:

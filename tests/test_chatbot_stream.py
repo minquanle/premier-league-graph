@@ -75,18 +75,18 @@ def test_why_is_answered_with_the_relation_and_its_articles_not_a_guess():
 def test_why_without_a_matching_relation_says_so():
     graph = WhyGraph()
     result = pipeline.ask(Mock(), graph, 'Vì sao Mourinho chỉ trích Chelsea?', params={'person': 'José Mourinho', 'club': 'Chelsea'})
-    # the cued relation (criticism) is absent, so any reported relation between the two is shown instead
-    assert result['route'] == 'why' and 'sa thải' in result['answer']
+    assert result['route'] == 'why' and 'chưa tìm thấy' in result['answer']
+    assert not result['rows'] and 'sa thải' not in result['answer']
 
 
 def test_answers_that_need_no_model_work_while_the_model_is_offline(tmp_path, monkeypatch):
     service = conversation.ConversationService(ConversationStore(tmp_path / 'c.db'))
     monkeypatch.setattr(conversation, 'link', lambda graph, q: {'club': 'Chelsea', 'person': 'José Mourinho'})
-    monkeypatch.setattr(pipeline, 'link', lambda graph, q, corrections=None: {'club': 'Chelsea', 'person': 'José Mourinho'})
+    monkeypatch.setattr(pipeline, 'link', lambda graph, q, **kw: {'club': 'Chelsea', 'person': 'José Mourinho'})
     result = service.respond('Vì sao Chelsea sa thải Mourinho?', client=None, graph=WhyGraph())
     assert result['route'] == 'why' and 'sa thải' in result['answer']
     # a question that does need the model still says the model is not connected
     monkeypatch.setattr(conversation, 'link', lambda graph, q: {'club': 'Chelsea'})
-    monkeypatch.setattr(pipeline, 'link', lambda graph, q, corrections=None: {'club': 'Chelsea'})
-    result = service.respond('Những ai từng dẫn dắt Chelsea?', client=None, graph=WhyGraph())
+    monkeypatch.setattr(pipeline, 'link', lambda graph, q, **kw: {'club': 'Chelsea'})
+    result = service.respond('Các HLV từng dẫn dắt Chelsea có những học trò nào?', client=None, graph=WhyGraph())
     assert result['route'] == 'unavailable' and 'chưa kết nối' in result['answer'] and not result.get('model_unavailable')

@@ -8,6 +8,8 @@ METRICS = {
     'clubs_played_for': ('Player', '(entity)-[:PLAYS_FOR]->(related:Club)', 'cầu thủ', 'CLB từng thi đấu'),
     'clubs_managed': ('Coach', '(entity)-[:MANAGES]->(related:Club)', 'HLV', 'CLB từng dẫn dắt'),
     'players_at_club': ('Club', '(entity)<-[:PLAYS_FOR]-(related:Person)', 'CLB', 'cầu thủ từng thi đấu'),
+    'coaches_at_club': ('Club', '(entity)<-[:MANAGES]-(related:Person)', 'CLB', 'HLV từng dẫn dắt'),
+    'coaches_of_player': ('Player', '(entity)-[:PLAYED_UNDER]->(related:Person)', 'cầu thủ', 'HLV từng huấn luyện'),
     'players_coached': ('Coach', '(entity)<-[:PLAYED_UNDER]-(related:Person)', 'HLV', 'cầu thủ từng huấn luyện'),
     'teammates': ('Player', '(entity)-[:TEAMMATE_OF]-(related:Person)', 'cầu thủ', 'đồng đội'),
 }
@@ -79,7 +81,9 @@ def parse(question):
     """Recognize common unambiguous quantifiers; other paraphrases use the tool selector."""
     q = fold(question)
     clubs = r'(?:cau lac bo|clb|doi bong)'
-    if re.search(clubs+r'\s+(?:nao\s+)?(?:co|tung co|ghi nhan)', q) and 'cau thu' in q:
+    if re.search(clubs+r'\s+(?:nao\s+)?(?:co|tung co|ghi nhan)', q) and re.search(r'hlv|huan luyen vien', q):
+        metric, unit = 'coaches_at_club', r'(?:hlv|huan luyen vien)'
+    elif re.search(clubs+r'\s+(?:nao\s+)?(?:co|tung co|ghi nhan)', q) and 'cau thu' in q:
         metric, unit = 'players_at_club', r'cau thu'
     elif re.search(clubs, q) and re.search(r'choi|thi dau|khoac ao', q):
         metric, unit = 'clubs_played_for', clubs
@@ -87,6 +91,8 @@ def parse(question):
         metric, unit = 'clubs_managed', clubs
     elif re.search(clubs, q) and 'cau thu' in q:
         metric, unit = 'players_at_club', r'cau thu'
+    elif 'cau thu' in q and re.search(r'(?:duoc|tung duoc).{0,30}huan luyen|duoi quyen|nhieu\s+(?:hlv|huan luyen vien)', q):
+        metric, unit = 'coaches_of_player', r'(?:hlv|huan luyen vien)'
     elif 'cau thu' in q and re.search(r'huan luyen|hlv', q):
         metric, unit = 'players_coached', r'cau thu'
     elif 'dong doi' in q:
@@ -110,7 +116,7 @@ def parse(question):
         n = int(after.group(1))
         if after.group(2) == 'tro len': lo = n
         else: lo, hi = 0, n
-    elif metric == 'players_at_club' or not re.search(r'nhieu\s+'+unit+r'\s+nhat', q):
+    elif not re.search(r'nhieu\s+'+unit+r'\s+nhat', q):
         return None
     limit = re.search(r'(?:top|liet ke|ke ten|cho toi)\s+(\d+)\s*(?:cau thu|hlv|clb|nguoi)?', q)
     args = {'metric': metric, 'min_count': lo, 'max_count': hi,
@@ -146,6 +152,7 @@ def introduction(args, total, shown=0, constraints=None):
     verb, unit = {
         'clubs_played_for': ('từng thi đấu cho', 'CLB'), 'clubs_managed': ('từng dẫn dắt', 'CLB'),
         'players_at_club': ('có', 'cầu thủ từng thi đấu'), 'players_coached': ('từng huấn luyện', 'cầu thủ'),
+        'coaches_at_club': ('có', 'HLV từng dẫn dắt'), 'coaches_of_player': ('từng được huấn luyện bởi', 'HLV'),
         'teammates': ('có', 'đồng đội'),
     }[args['metric']]
     lo, hi = args['min_count'], args['max_count']

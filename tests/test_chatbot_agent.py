@@ -252,12 +252,14 @@ def test_v3_keeps_a_clean_fast_plan_without_escalating(graph):
 
 
 def test_v3_escalates_a_flagged_plan_with_feedback(graph):
-    wrong = json.dumps(plan(('person', ['players_coached'])))
+    # Explicitly reversed coaching directions are now repaired without a model
+    # call. A genuinely different relation must still trigger a thinking repair.
+    wrong = json.dumps(plan(('person', ['teammates'])))
     client = scripted([wrong], thinking=COACH)
     result = agent.generate_v3(client, graph, 'Những HLV nào từng huấn luyện A?', {'person': 'A'})
     assert result['escalated'] and result['plan']['chains'][0]['hops'] == ['coaches_of_player']
     call = client.complete.call_args_list[1]
-    assert call[1]['thinking'] and 'V2' in call[0][0][-1]['content']
+    assert call[1]['thinking'] and 'V3' in call[0][0][-1]['content']
 
 
 def test_v3_escalates_an_invalid_plan(graph):

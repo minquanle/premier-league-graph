@@ -33,12 +33,23 @@ NICKNAMES = {
     # First names and short forms that, in English football, mean one person.
     'pep': 'Pep Guardiola', 'mou': 'José Mourinho', 'sir alex': 'Alex Ferguson',
 }
-# Typo tolerance for capitalised names that match nothing exactly: accept one clear winner, ask otherwise.
+# Typo tolerance for name spans that match nothing exactly: accept one clear winner, ask otherwise.
 FUZZY_ACCEPT, FUZZY_ASK = 90, 82
 FUZZY_SOLE = 85  # the only name in reach, e.g. a swapped letter ("Chelsae") scores ~86
 
 
 VIETNAMESE_MARKS = {'̣', '̉', '̛', '̆'}  # dot below, hook above, horn, breve
+
+# Name spans must not depend on Shift/capitalisation. Bound them by question
+# vocabulary rather than fuzzy-matching arbitrary windows of the whole sentence.
+QUESTION_WORDS = set(('ai la gi nao cua co khong ko chua roi da duoc bi tung tai trong giua voi tu toi den ve va hay hoac '
+    'nguoi cau thu clb doi bong hlv huan luyen dan dat hoc tro dai dien nhung cac mot hai ba bon nam sau bay tam chin muoi '
+    'choi thi dau khoac ao cung chung sat canh bao nhieu so luong dem liet ke ten xin chao giup minh ban anh ong ay do nay '
+    'con the sao vay cho duong di qua noi ket phai dung it nhat hon tren duoi toi thieu da bat buoc tranh thi hien gio '
+    'moi truoc sau khi luc thoi diem chuyen nhuong muon gia han hop dong chi trich che bai lam viec thong tin gioi thieu '
+    'biet them nho xac nhan that su dung lan nao nhom danh sach vua la cua khac tim top xep hang theo ngoai tru ma boi quyen '
+    'who which what where when how many did does is are was were has have had ever played play managed coached '
+    'and or with for of the at to from in a an both common teammates clubs coaches players please list count').split())
 
 
 def _vietnamese(text):
@@ -47,17 +58,18 @@ def _vietnamese(text):
 
 
 def _fuzzy(original, accepted, index, corrections):
-    """Candidates for capitalised spans ("Hary Kane", "Arsenl") that no exact alias matched."""
-    words = [m for m in re.finditer(r'[^\W\d_][\w\'’.-]*', original) if m.group()[0].isupper()]
+    """Candidates for name spans ("hary kane", "Arsenl") that no exact alias matched."""
+    words = [m for m in re.finditer(r'[^\W\d_][\w\'’.-]*', original)
+             if fold(m.group()) not in QUESTION_WORDS and not _vietnamese(m.group())]
     spans, i = [], 0
-    while i < len(words):  # runs of consecutive capitalised words, at most three long
+    while i < len(words):  # consecutive name words, at most three long
         j = i
         while j + 1 < len(words) and j + 1 - i < 3 and original[words[j].end():words[j + 1].start()] == ' ':
             j += 1
         spans.append((words[i].start(), words[j].end()))
         i = j + 1
     choices, keys, kinds = index['choices'], index['choice_keys'], index['kinds']
-    found = []
+    found, unresolved = [], []
     for start, end in spans:
         if any(start < a[1] and a[0] < end for a in accepted):
             continue
@@ -67,6 +79,7 @@ def _fuzzy(original, accepted, index, corrections):
         hits = process.extract(fold(text), keys, scorer=fuzz.ratio, limit=6)
         names = list(dict.fromkeys(choices[key] for key, score, _ in hits if score >= FUZZY_ASK))
         if not names:
+            unresolved.append((start, end, text))
             continue
         best = hits[0][1]
         runner = max((s for key, s, _ in hits if choices[key] != names[0]), default=0)
@@ -75,6 +88,13 @@ def _fuzzy(original, accepted, index, corrections):
             corrections.append((text, names[0]))
         else:
             raise ValueError('Tên chưa rõ: ' + text + ' (có thể là: ' + ', '.join(names[:4]) + ')')
+    for start, end, text in unresolved:
+        # In a pair/intersection, silently dropping an unknown second endpoint
+        # changes the question. Check adjacency, not arbitrary prose words.
+        for a in [*accepted, *found]:
+            gap = original[a[1]:start] if a[1] <= start else original[end:a[0]] if end <= a[0] else None
+            if gap is not None and re.fullmatch(r'\s*(?:va|voi|den|&)\s*', fold(gap)):
+                raise ValueError(f'Mình chưa nhận diện được **{text}** trong kho dữ liệu. Bạn kiểm tra lại tên nhé; mình cần đủ các thực thể bạn hỏi.')
     return found
 
 
@@ -118,15 +138,17 @@ def _index(graph):
     return index
 
 
-def link(graph, question, corrections=None):
+def link(graph, question, corrections=None, mentions=None, pins=None):
     """Resolve canonical/alias/nickname mentions, with longest matches and explicit ambiguity.
+
+    `pins` maps a folded mention to the person or club the user chose when asked "which one?".
 
     Does not guess a surname when multiple people share it. A misspelt name is accepted only when one
     name is clearly closest; it is then reported in `corrections` as (typed text, canonical name).
     """
     index = _index(graph)
     degree, kinds = index['degree'], index['kinds']
-    original = unicodedata.normalize('NFC', question)
+    original = re.sub(r'\s+', ' ', unicodedata.normalize('NFC', question))
     q = fold(original)  # NFD then dropping marks keeps one character per NFC character, so offsets match
     lowered = original.lower()
     candidates = []
@@ -140,7 +162,9 @@ def link(graph, question, corrections=None):
     # A plain substring test first: the word-boundary regex only runs for the few names in the question.
     for folded, pattern, name, kind in index['aliases']:
         if folded in q:
-            candidates.extend((m.start(), m.end(), name, kind) for m in pattern.finditer(q))
+            # A short alias is also a common word ("Ba" / "cú ăn ba"): only a capitalised mention counts.
+            candidates.extend((m.start(), m.end(), name, kind) for m in pattern.finditer(q)
+                              if len(folded) > 3 or original[m.start()].isupper())
     for surname, pattern, name in index['surnames']:
         if surname in original:
             candidates.extend((m.start(), m.end(), name, 'Person') for m in pattern.finditer(original))
@@ -162,13 +186,20 @@ def link(graph, question, corrections=None):
         if any(c[0]<a[1] and a[0]<c[1] for a in accepted):
             continue
         same=sorted({a for a in candidates if a[:2]==c[:2]}, key=lambda a: -degree.get(a[2], 0))
+        # The user already picked who this mention means (answer to "Ronaldo nào?"): no second question.
+        pinned = (pins or {}).get(q[c[0]:c[1]])
+        if pinned and any(a[2] == pinned for a in same):
+            c = next(a for a in same if a[2] == pinned)
+            if not any(a[2] == c[2] for a in accepted):
+                accepted.append(c)
+            continue
         # A full canonical mention wins over another person's surname/alias (Valencia vs Antonio Valencia).
         exact = [a for a in same if fold(a[2]) == q[c[0]:c[1]]]
         # A one-word name ("Ronaldo") that is also part of a better-known person's name is ambiguous.
         rivals = [a for a in same if a not in exact and a[3] == 'Person']
         if (len(exact) == 1 and exact[0][3] == 'Person' and ' ' not in exact[0][2] and rivals
                 and degree.get(rivals[0][2], 0) >= degree.get(exact[0][2], 0)):
-            raise ValueError('Tên chưa rõ: ' + question[c[0]:c[1]] + ' (có thể là: '
+            raise ValueError('Tên chưa rõ: ' + original[c[0]:c[1]] + ' (có thể là: '
                              + ', '.join(a[2] for a in [*rivals[:3], exact[0]]) + ')')
         if len(exact) == 1:
             same = exact
@@ -177,20 +208,24 @@ def link(graph, question, corrections=None):
         before = original[:c[0]].rstrip()
         previous_word = re.search(r'([^\W\d_]+)$', before, re.UNICODE)
         if (c[3] == 'Person' and fold(c[2]) != q[c[0]:c[1]] and previous_word
-                and previous_word.group()[0].isupper()
+                and previous_word.group()[0].isupper()  # "So sánh Ferguson": a lowercase word is not a first name
+                and not _vietnamese(previous_word.group())
+                and fold(previous_word.group()) not in QUESTION_WORDS
                 and fold(previous_word.group()) not in {'hlv','ong','anh','cua','va','voi','ve','hoi','nhu','la','con','the','ai','tu','den','giua'}
                 and ' ' not in q[c[0]:c[1]]):
             continue
         # Same for the word after: "Frank Lampart" is someone typed in full, not Thomas Frank ("Frank").
         next_word = re.match(r'\s+([^\W\d_][\w\'’.-]*)', original[c[1]:])
+        # Only a capitalised next word continues a name: "Mourinho vô địch" ("vô" has no tone mark) does not.
         if (c[3] == 'Person' and fold(c[2]) != q[c[0]:c[1]] and ' ' not in q[c[0]:c[1]] and next_word
-                and next_word.group(1)[0].isupper() and not _vietnamese(next_word.group(1))
+                and next_word.group(1)[0].isupper()
+                and fold(next_word.group(1)) not in QUESTION_WORDS and not _vietnamese(next_word.group(1))
                 and not any(a[0] == c[1] + next_word.start(1) for a in candidates)):
             continue
         if len(same) > 1:
             # A bare surname: take the far better connected person ("Kane" -> Harry Kane), else ask.
             if degree.get(same[0][2], 0) < PROMINENCE * max(1, degree.get(same[1][2], 0)):
-                raise ValueError('Tên chưa rõ: ' + question[c[0]:c[1]] + ' (có thể là: '
+                raise ValueError('Tên chưa rõ: ' + original[c[0]:c[1]] + ' (có thể là: '
                                  + ', '.join(a[2] for a in same[:4]) + ')')
             c = same[0]
             if any(a[2] == c[2] for a in accepted):
@@ -199,7 +234,9 @@ def link(graph, question, corrections=None):
     accepted += _fuzzy(original, accepted, index, corrections if corrections is not None else [])
     accepted.sort()
     params={}
-    for _,_,name,kind in accepted:
+    for start,end,name,kind in accepted:
+        if mentions is not None:
+            mentions.append((original[start:end], name, kind))
         if name in params.values():
             continue
         key = next((k for k in KEYS['club' if kind == 'Club' else 'person'] if k not in params), None)
